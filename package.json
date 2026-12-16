@@ -1,0 +1,60 @@
+{
+  "name": "persist-tracker",
+  "version": "0.1.0",
+  "private": true,
+  "bin": {
+    "persist-tracker": "./cli.mjs"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch server/index.ts",
+    "dev:ui": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:static": "tsc --noEmit && vite build --mode static",
+    "preview": "vite preview",
+    "start": "tsx server/index.ts --prod",
+    "cli": "node cli.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "oxlint": "oxlint .",
+    "fmt": "oxfmt .",
+    "fmt:check": "oxfmt --check .",
+    "lint": "pnpm typecheck && pnpm oxlint && pnpm fmt:check"
+  },
+  "dependencies": {
+    "@duckdb/node-api": "2.0.1-r.1",
+    "@fastify/vite": "^10.0.0",
+    "@visx/delaunay": "4.0.0",
+    "@visx/group": "^4.0.0",
+    "@visx/hierarchy": "^4.0.0",
+    "@visx/mock-data": "^4.0.0",
+    "@visx/scale": "^4.0.0",
+    "@visx/shape": "^4.0.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "fastify": "^5.12.9",
+    "fflate": "^0.8.4",
+    "i18next": "^27.1.1",
+    "react": "npm:@preact/compat",
+    "react-dom": "npm:@preact/compat",
+    "react-i18next": "^18.0.1",
+    "trash": "^10.1.1",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "oxfmt": "^0.73.0",
+    "oxlint": "^1.90.0",
+    "preact-render-to-string": "^6.8.3",
+    "tsx": "^4.23.15",
+    "typescript": "~7.0.2",
+    "vite": "^8.3.6",
+    "vitest": "^5.1.0"
+  },
+  "engines": {
+    "node": ">=20",
+    "pnpm": ">=12"
+  },
+  "packageManager": "pnpm@12.16.1"
+}

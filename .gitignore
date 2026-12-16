@@ -1,0 +1,4 @@
+node_modules/
+dist/
+.persist-tracker/
+*.local
