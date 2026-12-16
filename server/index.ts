@@ -5,7 +5,6 @@ import { extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
-import fastifyVite from "@fastify/vite";
 import trash from "trash";
 import { isPathInside, normalizePath } from "../src/domain/format";
 import { BUILTIN_TAGS, appendTagHistory, computeTagStats, makeTagContext } from "../src/domain/tags";
@@ -112,10 +111,20 @@ async function sendJsonMaybeGzip(req: FastifyRequest, reply: FastifyReply, paylo
   return reply.header("Content-Type", "application/json; charset=utf-8").send(json);
 }
 
+function findPackageRoot(startDir: string): string {
+  let dir = startDir;
+  for (let i = 0; i < 4; i++) {
+    if (existsSync(join(dir, "package.json"))) return dir;
+    const parent = resolve(dir, "..");
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return startDir;
+}
+
+const PKG_ROOT = findPackageRoot(import.meta.dirname);
 const PORT = Number(process.env.PORT ?? 8787);
 const HOST = process.env.HOST ?? "127.0.0.1";
-const HISTORY_DIR = join(process.cwd(), ".persist-tracker");
-const HISTORY_FILE = join(HISTORY_DIR, "server-tag-history.json");
 
 // ---- CLI args: [path] [--open|--no-open] [--watch=<seconds>] ----
 function parseArgs(argv: string[]) {
@@ -140,6 +149,12 @@ function parseArgs(argv: string[]) {
   return { rootPath, open, watchSec, prod };
 }
 const cli = parseArgs(process.argv.slice(2));
+const isProd = cli.prod || process.env.NODE_ENV === "production";
+const DATA_DIR = process.env.PERSIST_TRACKER_DATA_DIR
+  ? resolve(process.env.PERSIST_TRACKER_DATA_DIR)
+  : join(isProd ? homedir() : PKG_ROOT, ".persist-tracker");
+const HISTORY_FILE = join(DATA_DIR, "server-tag-history.json");
+const DB_FILE = join(DATA_DIR, "scans.duckdb");
 
 interface Job {
   id: string;
@@ -290,7 +305,7 @@ function recordServerTagHistory(entries: FsEntry[]) {
     BUILTIN_TAGS.map((d) => d.id),
     Date.now(),
   );
-  mkdirSync(HISTORY_DIR, { recursive: true });
+  mkdirSync(DATA_DIR, { recursive: true });
   writeFileSync(HISTORY_FILE, JSON.stringify(next, null, 2));
 }
 
@@ -342,18 +357,30 @@ function openBrowser(url: string) {
 }
 
 async function main() {
-  store = await createEntryStore();
+  store = await createEntryStore(DB_FILE);
   const app = Fastify({ logger: false });
-  const isProd = cli.prod || process.env.NODE_ENV === "production";
 
-  // Single-process integration: @fastify/vite runs the Vite dev server as
-  // middleware in dev (HMR included) and serves the production build
-  // (inferred from dist/vite.config.json emitted by the viteFastify plugin).
-  await app.register(fastifyVite, {
-    root: process.cwd(),
-    dev: !isProd,
-    spa: true,
-  });
+  if (isProd) {
+    const clientDir = join(PKG_ROOT, "dist", "client");
+    if (!existsSync(clientDir)) {
+      throw new Error(`Missing production client build at ${clientDir}. Run 'pnpm build' first.`);
+    }
+    const { default: fastifyStatic } = await import("@fastify/static");
+    await app.register(fastifyStatic, {
+      root: clientDir,
+      prefix: "/",
+      wildcard: false,
+    });
+  } else {
+    // Single-process integration: @fastify/vite runs the Vite dev server as
+    // middleware in dev (HMR included).
+    const { default: fastifyVite } = await import("@fastify/vite");
+    await app.register(fastifyVite, {
+      root: PKG_ROOT,
+      dev: true,
+      spa: true,
+    });
+  }
 
   app.get("/api/health", (_req, reply) =>
     reply.send({
@@ -536,17 +563,18 @@ async function main() {
 
   app.get("/api/watch/history", (_req, reply) => reply.send(readServerHistory()));
 
-  // Unknown /api/* paths stay JSON 404s; everything else is the SPA shell
-  // owned by @fastify/vite (its own wildcard/static routes handle assets).
+  // Unknown /api/* paths stay JSON 404s; everything else is the SPA shell.
   app.setNotFoundHandler((req, reply) => {
     if (req.url.startsWith("/api/")) {
       return reply.code(404).send({ error: "not found" });
     }
     if (extname(req.url)) return reply.code(404).send({ error: "not found" });
-    return reply.html();
+    return isProd ? reply.sendFile("index.html") : reply.html();
   });
 
-  await app.vite.ready();
+  if (!isProd) {
+    await app.vite.ready();
+  }
   await app.listen({ port: PORT, host: HOST });
   const url = `http://${HOST}:${PORT}`;
   console.log(`[persist-tracker] server ${url} (store: ${store.mode})`);

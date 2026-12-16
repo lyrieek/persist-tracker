@@ -1,14 +1,31 @@
 #!/usr/bin/env node
 // Launcher: `persist-tracker [path] [--open|--no-open] [--watch=<sec>]`
-// Resolves the local tsx installation and hands off to server/index.ts.
-import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const root = import.meta.dirname;
-const tsxCli = join(root, "node_modules", "tsx", "dist", "cli.mjs");
-const serverEntry = join(root, "server", "index.ts");
-
+const bundleEntry = join(root, "dist", "server.mjs");
 const userArgs = process.argv.slice(2);
 const hasOpenFlag = userArgs.some((a) => a === "--open" || a === "--no-open");
-const child = spawn(process.execPath, [tsxCli, serverEntry, ...userArgs, ...(hasOpenFlag ? [] : ["--open"])], { cwd: root, stdio: "inherit" });
-child.on("exit", (code) => process.exit(code ?? 1));
+const hasProdFlag = userArgs.some((a) => a === "--prod");
+
+if (!hasOpenFlag) userArgs.push("--open");
+
+if (existsSync(bundleEntry)) {
+  if (!hasProdFlag) userArgs.push("--prod");
+  process.argv = [process.argv[0], bundleEntry, ...userArgs];
+  await import(pathToFileURL(bundleEntry).href);
+} else {
+  // Fallback for local dev before `pnpm build` has run
+  const { spawn } = await import("node:child_process");
+  const require = createRequire(import.meta.url);
+  const tsxCli = require.resolve("tsx/cli");
+  const serverEntry = join(root, "server", "index.ts");
+  const child = spawn(process.execPath, [tsxCli, serverEntry, ...userArgs], {
+    cwd: process.cwd(),
+    stdio: "inherit",
+  });
+  child.on("exit", (code) => process.exit(code ?? 1));
+}

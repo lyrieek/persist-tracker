@@ -1,29 +1,70 @@
 {
-  "name": "persist-tracker",
+  "name": "@lyrieek/persist-tracker",
   "version": "0.1.0",
-  "private": true,
+  "description": "Local-first disk usage analyzer and filesystem data warehouse powered by React, visx, Fastify, and DuckDB",
+  "keywords": [
+    "cli",
+    "disk-usage",
+    "duckdb",
+    "fastify",
+    "treemap",
+    "windirstat"
+  ],
+  "homepage": "https://github.com/lyrieek/persist-tracker#readme",
+  "bugs": {
+    "url": "https://github.com/lyrieek/persist-tracker/issues"
+  },
+  "license": "AGPL-3.0-only",
+  "author": {
+    "name": "lyrieek",
+    "email": "lyrieek@qq.com",
+    "url": "https://www.github.com/lyrieek"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lyrieek/persist-tracker.git"
+  },
   "bin": {
     "persist-tracker": "./cli.mjs"
   },
+  "files": [
+    "cli.mjs",
+    "dist"
+  ],
   "type": "module",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "scripts": {
     "dev": "tsx watch server/index.ts",
     "dev:ui": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build:client": "vite build",
+    "build:server": "vite build --config vite.server.config.ts",
+    "build": "tsc --noEmit && pnpm build:client && pnpm build:server",
     "build:static": "tsc --noEmit && vite build --mode static",
     "preview": "vite preview",
-    "start": "tsx server/index.ts --prod",
+    "start": "node dist/server.mjs --prod",
     "cli": "node cli.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "oxlint": "oxlint .",
     "fmt": "oxfmt .",
     "fmt:check": "oxfmt --check .",
-    "lint": "pnpm typecheck && pnpm oxlint && pnpm fmt:check"
+    "lint": "pnpm typecheck && pnpm oxlint && pnpm fmt:check",
+    "prepublishOnly": "pnpm build"
   },
   "dependencies": {
     "@duckdb/node-api": "2.0.1-r.1",
+    "@fastify/static": "^10.1.2",
+    "fastify": "^5.12.9",
+    "trash": "^10.1.1"
+  },
+  "devDependencies": {
     "@fastify/vite": "^10.0.0",
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
     "@visx/delaunay": "4.0.0",
     "@visx/group": "^4.0.0",
     "@visx/hierarchy": "^4.0.0",
@@ -31,26 +72,19 @@
     "@visx/scale": "^4.0.0",
     "@visx/shape": "^4.0.0",
     "@vitejs/plugin-react": "^6.3.0",
-    "fastify": "^5.12.9",
     "fflate": "^0.8.4",
     "i18next": "^27.1.1",
-    "react": "npm:@preact/compat",
-    "react-dom": "npm:@preact/compat",
-    "react-i18next": "^18.0.1",
-    "trash": "^10.1.1",
-    "zustand": "^5.1.0"
-  },
-  "devDependencies": {
-    "@types/node": "^24.19.2",
-    "@types/react": "^19.3.0",
-    "@types/react-dom": "^19.3.0",
     "oxfmt": "^0.73.0",
     "oxlint": "^1.90.0",
     "preact-render-to-string": "^6.8.3",
+    "react": "npm:@preact/compat",
+    "react-dom": "npm:@preact/compat",
+    "react-i18next": "^18.0.1",
     "tsx": "^4.23.15",
     "typescript": "~7.0.2",
     "vite": "^8.3.6",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.0",
+    "zustand": "^5.1.0"
   },
   "engines": {
     "node": ">=20",
