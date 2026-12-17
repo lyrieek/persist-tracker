@@ -10,6 +10,7 @@ import { isPathInside, normalizePath } from "../src/domain/format";
 import { BUILTIN_TAGS, appendTagHistory, computeTagStats, makeTagContext } from "../src/domain/tags";
 import type { FsEntry, ScanRatePoint, Snapshot, TagHistoryPoint } from "../src/domain/types";
 import { listDisks } from "./disks";
+import { formatHelpText, parseCliArgs, readPackageVersion, runTerminalCli } from "./cli";
 import { scanDirectory, type ScanDirectoryOptions, type ScanProgressEvent } from "./scan";
 import { createEntryStore, type EntryStore } from "./store";
 
@@ -123,32 +124,7 @@ function findPackageRoot(startDir: string): string {
 }
 
 const PKG_ROOT = findPackageRoot(import.meta.dirname);
-const PORT = Number(process.env.PORT ?? 8787);
-const HOST = process.env.HOST ?? "127.0.0.1";
-
-// ---- CLI args: [path] [--open|--no-open] [--watch=<seconds>] ----
-function parseArgs(argv: string[]) {
-  let rootPath: string | undefined;
-  let open = false;
-  let watchSec = 0;
-  let prod = false;
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]!;
-    if (a === "--open") open = true;
-    else if (a === "--no-open") open = false;
-    else if (a === "--prod") prod = true;
-    else if (a.startsWith("--watch=")) watchSec = Number(a.slice("--watch=".length)) || 0;
-    else if (a === "--watch") watchSec = Number(argv[++i]) || 0;
-    else if (!a.startsWith("-") && !rootPath) rootPath = a;
-  }
-  if (process.env.PERSIST_TRACKER_OPEN === "1") open = true;
-  if (process.env.PERSIST_TRACKER_NO_OPEN === "1") open = false;
-  if (process.env.PERSIST_TRACKER_WATCH) {
-    watchSec = Number(process.env.PERSIST_TRACKER_WATCH) || watchSec;
-  }
-  return { rootPath, open, watchSec, prod };
-}
-const cli = parseArgs(process.argv.slice(2));
+const cli = parseCliArgs(process.argv.slice(2));
 const isProd = cli.prod || process.env.NODE_ENV === "production";
 const DATA_DIR = process.env.PERSIST_TRACKER_DATA_DIR
   ? resolve(process.env.PERSIST_TRACKER_DATA_DIR)
@@ -357,6 +333,25 @@ function openBrowser(url: string) {
 }
 
 async function main() {
+  if (cli.help) {
+    process.stdout.write(formatHelpText(readPackageVersion(PKG_ROOT)));
+    return;
+  }
+  if (cli.version) {
+    process.stdout.write(`${readPackageVersion(PKG_ROOT)}\n`);
+    return;
+  }
+  if (cli.top !== undefined || cli.json) {
+    const termStore = cli.noSave ? null : await createEntryStore(DB_FILE);
+    try {
+      const code = await runTerminalCli(cli, termStore);
+      if (code !== 0) process.exitCode = code;
+    } finally {
+      await termStore?.close?.();
+    }
+    return;
+  }
+
   store = await createEntryStore(DB_FILE);
   const app = Fastify({ logger: false });
 
@@ -575,8 +570,8 @@ async function main() {
   if (!isProd) {
     await app.vite.ready();
   }
-  await app.listen({ port: PORT, host: HOST });
-  const url = `http://${HOST}:${PORT}`;
+  await app.listen({ port: cli.port, host: cli.host });
+  const url = `http://${cli.host}:${cli.port}`;
   console.log(`[persist-tracker] server ${url} (store: ${store.mode})`);
 
   // CLI conveniences: initial scan of a positional path + optional browser open.

@@ -9,9 +9,13 @@ const root = import.meta.dirname;
 const bundleEntry = join(root, "dist", "server.mjs");
 const userArgs = process.argv.slice(2);
 const hasOpenFlag = userArgs.some((a) => a === "--open" || a === "--no-open");
+const isImmediateCli = userArgs.some(
+  (a) =>
+    a === "--help" || a === "-h" || a === "--version" || a === "-v" || a === "--json" || a === "--summary" || a === "--top" || a.startsWith("--top="),
+);
 const hasProdFlag = userArgs.some((a) => a === "--prod");
 
-if (!hasOpenFlag) userArgs.push("--open");
+if (!hasOpenFlag && !isImmediateCli) userArgs.push("--open");
 
 if (existsSync(bundleEntry)) {
   if (!hasProdFlag) userArgs.push("--prod");
