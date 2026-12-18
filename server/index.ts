@@ -10,8 +10,9 @@ import { isPathInside, normalizePath } from "../src/domain/format";
 import { BUILTIN_TAGS, appendTagHistory, computeTagStats, makeTagContext } from "../src/domain/tags";
 import type { FsEntry, ScanRatePoint, Snapshot, TagHistoryPoint } from "../src/domain/types";
 import { listDisks } from "./disks";
+import { scanTarget } from "./archive";
 import { formatHelpText, parseCliArgs, readPackageVersion, runTerminalCli } from "./cli";
-import { scanDirectory, type ScanDirectoryOptions, type ScanProgressEvent } from "./scan";
+import { type ScanDirectoryOptions, type ScanProgressEvent } from "./scan";
 import { createEntryStore, type EntryStore } from "./store";
 
 const gzipAsync = promisify(gzip);
@@ -187,7 +188,7 @@ async function handleScan(job: Job, options: ScanDirectoryOptions) {
   const rawRateSamples: ScanRatePoint[] = [];
 
   try {
-    const { entries, skipped } = await scanDirectory(
+    const { entries, skipped } = await scanTarget(
       job.root,
       (p: ScanProgressEvent) => {
         const now = Date.now();
@@ -550,6 +551,9 @@ async function main() {
     // Never trash a scan root itself.
     if (allowedRoots.has(normalizePath(abs).toLowerCase())) {
       return reply.code(403).send({ error: "root-protected" });
+    }
+    if (!existsSync(abs)) {
+      return reply.code(404).send({ error: "not-found" });
     }
     await trash(abs);
     const remaining = await store.deleteSubtree(normalizePath(abs)).catch(() => -1);

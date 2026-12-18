@@ -1,4 +1,7 @@
 import { unzipSync } from "fflate";
+import { buildArchiveSnapshot, createBlobReader } from "../domain/archive";
+import { isTarHeader, readTarEntries } from "../domain/archiveTar";
+import { readZipEntries } from "../domain/archiveZip";
 import { normalizePath, parentOf, baseName, extOf } from "../domain/format";
 import type { FsEntry, Snapshot } from "../domain/types";
 
@@ -42,19 +45,48 @@ export function parseSnapshotText(text: string): Snapshot {
   };
 }
 
-/** Load a dropped file: `.json` snapshot, or `.zip` containing one. */
+/**
+ * Load a dropped file:
+ * - `.json` snapshot
+ * - `.zip` containing a `snapshot.json` (or single snapshot `.json`), otherwise parsed as a ZIP archive tree
+ * - `.tar` archive parsed into a virtual directory tree
+ */
 export async function parseSnapshotFile(file: File): Promise<Snapshot> {
-  const buf = new Uint8Array(await file.arrayBuffer());
-  const isZip = file.name.toLowerCase().endsWith(".zip") || (buf[0] === 0x50 && buf[1] === 0x4b); // PK
+  const headBuf = new Uint8Array(await file.slice(0, 512).arrayBuffer());
+  const lowerName = file.name.toLowerCase();
+  const isZip = lowerName.endsWith(".zip") || (headBuf[0] === 0x50 && headBuf[1] === 0x4b);
+
   if (isZip) {
-    const files = unzipSync(buf);
-    const names = Object.keys(files);
-    const pick = names.find((n) => /(?:^|\/)snapshot\.json$/i.test(n)) ?? names.find((n) => n.toLowerCase().endsWith(".json"));
-    if (!pick) throw new Error("zip contains no .json snapshot");
-    const text = new TextDecoder().decode(files[pick]);
-    return parseSnapshotText(text);
+    const entries = await readZipEntries(createBlobReader(file));
+    const snapshotEntry =
+      entries.find((e) => !e.isDir && /(?:^|\/)snapshot\.json$/i.test(e.path)) ??
+      (entries.filter((e) => !e.isDir).length <= 3 ? entries.find((e) => !e.isDir && e.path.toLowerCase().endsWith(".json")) : undefined);
+
+    if (snapshotEntry) {
+      try {
+        const fullBuf = new Uint8Array(await file.arrayBuffer());
+        const files = unzipSync(fullBuf, {
+          filter: (entry) => entry.name === snapshotEntry.path,
+        });
+        const matched = files[snapshotEntry.path];
+        if (matched) {
+          return parseSnapshotText(new TextDecoder().decode(matched));
+        }
+      } catch {
+        // Not a valid persist-tracker snapshot JSON; fall through to archive view.
+      }
+    }
+
+    return buildArchiveSnapshot(file.name, entries, { source: "static" });
   }
-  return parseSnapshotText(new TextDecoder().decode(buf));
+
+  const isTar = lowerName.endsWith(".tar") || isTarHeader(headBuf);
+  if (isTar) {
+    const entries = await readTarEntries(createBlobReader(file));
+    return buildArchiveSnapshot(file.name, entries, { source: "static" });
+  }
+
+  return parseSnapshotText(await file.text());
 }
 
 export function serializeSnapshot(snapshot: Snapshot): string {

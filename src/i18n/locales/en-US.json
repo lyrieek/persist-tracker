@@ -61,9 +61,9 @@
     "actions": "File actions"
   },
   "drop": {
-    "title": "Drop a snapshot file to start",
-    "subtitle": "Supports .json snapshots and .zip files containing snapshot.json. In server mode you can also scan a directory directly.",
-    "invalid": "Unrecognised file: expected a persist-tracker snapshot JSON (or a ZIP containing snapshot.json)."
+    "title": "Drop a snapshot or archive to start",
+    "subtitle": "Supports .json snapshots, .zip, and .tar archives. In server mode you can also scan a directory directly.",
+    "invalid": "Unrecognised file: expected a persist-tracker snapshot JSON, .zip, or .tar archive."
   },
   "crumb": {
     "root": "Root"

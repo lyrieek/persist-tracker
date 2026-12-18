@@ -1,6 +1,6 @@
 {
   "name": "@lyrieek/persist-tracker",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local-first disk usage analyzer and filesystem data warehouse powered by React, visx, Fastify, and DuckDB",
   "keywords": [
     "cli",

@@ -61,9 +61,9 @@
     "actions": "文件操作"
   },
   "drop": {
-    "title": "拖入快照文件开始分析",
-    "subtitle": "支持 .json 快照与包含 snapshot.json 的 .zip；在服务端模式下也可直接扫描目录。",
-    "invalid": "无法识别该文件：需要 persist-tracker 快照 JSON（或包含 snapshot.json 的 ZIP）。"
+    "title": "拖入快照或压缩包开始分析",
+    "subtitle": "支持 .json 快照、.zip 与 .tar 压缩包；在服务端模式下也可直接扫描目录。",
+    "invalid": "无法识别该文件：需要 persist-tracker 快照 JSON、.zip 或 .tar 压缩包。"
   },
   "crumb": {
     "root": "根目录"

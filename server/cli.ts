@@ -4,7 +4,7 @@ import { formatBytes, formatCount, normalizePath } from "../src/domain/format";
 import { BUILTIN_TAGS, computeTagStats, makeTagContext } from "../src/domain/tags";
 import { buildTree } from "../src/domain/tree";
 import type { FsEntry, Snapshot } from "../src/domain/types";
-import { scanDirectory } from "./scan";
+import { scanTarget } from "./archive";
 import type { EntryStore } from "./store";
 
 export interface CliOptions {
@@ -216,7 +216,7 @@ export async function runTerminalCli(cli: CliOptions, store: EntryStore | null):
   }
 
   const startedAt = Date.now();
-  const { entries, skipped } = await scanDirectory(target, () => {}, new AbortController().signal, {});
+  const { entries, skipped } = await scanTarget(target, () => {}, new AbortController().signal, {});
   const durationMs = Math.max(1, Date.now() - startedAt);
   const topN = cli.top ?? DEFAULT_TOP_N;
   const summary = buildTerminalSummary(entries, skipped, durationMs, topN);

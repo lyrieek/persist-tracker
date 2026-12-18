@@ -357,7 +357,7 @@ export function Toolbar() {
           {t("toolbar.import")}
           <input
             type="file"
-            accept=".json,.zip,application/json,application/zip"
+            accept=".json,.zip,.tar,application/json,application/zip,application/x-tar"
             style={{ display: "none" }}
             onChange={(e) => {
               void onImportFile(e.target.files?.[0]);
