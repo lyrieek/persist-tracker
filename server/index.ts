@@ -1,10 +1,11 @@
+// oxlint-disable no-console
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
-import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import trash from "trash";
 import { isPathInside, normalizePath } from "../src/domain/format";
 import { BUILTIN_TAGS, appendTagHistory, computeTagStats, makeTagContext } from "../src/domain/tags";
@@ -12,7 +13,7 @@ import type { FsEntry, ScanRatePoint, Snapshot, TagHistoryPoint } from "../src/d
 import { listDisks } from "./disks";
 import { scanTarget } from "./archive";
 import { formatHelpText, parseCliArgs, readPackageVersion, runTerminalCli } from "./cli";
-import { type ScanDirectoryOptions, type ScanProgressEvent } from "./scan";
+import type { ScanDirectoryOptions, ScanProgressEvent } from "./scan";
 import { createEntryStore, type EntryStore } from "./store";
 
 const gzipAsync = promisify(gzip);
@@ -54,23 +55,7 @@ function compactSnapshotForBrowser(snap: Snapshot): Snapshot {
     }
   }
 
-  const smallBytesByDir = new Map<string, number>();
-  const smallCountByDir = new Map<string, number>();
-  for (const e of snap.entries) {
-    if (e.isDir || e.size >= COMPACT_MIN_FILE_BYTES) continue;
-    let p = e.parent || snap.root;
-    while (p && !keptDirs.has(p)) {
-      const parentDir = dirByPath.get(p)?.parent;
-      if (!parentDir) {
-        p = snap.root;
-        break;
-      }
-      p = parentDir;
-    }
-    const targetDir = keptDirs.has(p) ? p : snap.root;
-    smallBytesByDir.set(targetDir, (smallBytesByDir.get(targetDir) ?? 0) + e.size);
-    smallCountByDir.set(targetDir, (smallCountByDir.get(targetDir) ?? 0) + 1);
-  }
+  const { smallBytesByDir, smallCountByDir } = rollupSmallFiles(snap, dirByPath, keptDirs);
 
   const result: FsEntry[] = [];
   for (const dirPath of keptDirs) {
@@ -97,6 +82,27 @@ function compactSnapshotForBrowser(snap: Snapshot): Snapshot {
   }
 
   return { ...snap, entries: result };
+}
+
+function rollupSmallFiles(snap: Snapshot, dirByPath: Map<string, FsEntry>, keptDirs: Set<string>) {
+  const smallBytesByDir = new Map<string, number>();
+  const smallCountByDir = new Map<string, number>();
+  for (const e of snap.entries) {
+    if (e.isDir || e.size >= COMPACT_MIN_FILE_BYTES) continue;
+    let p = e.parent || snap.root;
+    while (p && !keptDirs.has(p)) {
+      const parentDir = dirByPath.get(p)?.parent;
+      if (!parentDir) {
+        p = snap.root;
+        break;
+      }
+      p = parentDir;
+    }
+    const targetDir = keptDirs.has(p) ? p : snap.root;
+    smallBytesByDir.set(targetDir, (smallBytesByDir.get(targetDir) ?? 0) + e.size);
+    smallCountByDir.set(targetDir, (smallCountByDir.get(targetDir) ?? 0) + 1);
+  }
+  return { smallBytesByDir, smallCountByDir };
 }
 
 async function sendJsonMaybeGzip(req: FastifyRequest, reply: FastifyReply, payload: unknown): Promise<FastifyReply> {
@@ -527,6 +533,37 @@ async function main() {
     };
   });
 
+  registerFsAndMiscRoutes(app, store, isProd);
+
+  if (!isProd) {
+    await app.vite.ready();
+  }
+  await app.listen({ port: cli.port, host: cli.host });
+  const url = `http://${cli.host}:${cli.port}`;
+  console.log(`[persist-tracker] server ${url} (store: ${store.mode})`);
+
+  // CLI conveniences: initial scan of a positional path + optional browser open.
+  let initialRoot: string | undefined;
+  if (cli.rootPath) {
+    initialRoot = resolve(cli.rootPath);
+    if (existsSync(initialRoot)) {
+      watchRoot = initialRoot;
+      const job = createJob(initialRoot, {});
+      console.log(`[persist-tracker] initial scan ${initialRoot} (job ${job.id})`);
+    } else {
+      console.warn(`[persist-tracker] path not found: ${initialRoot}`);
+    }
+  }
+  if (watchSec > 0 && watchRoot) {
+    console.log(`[persist-tracker] watch mode: re-scan every ${watchSec}s -> ${HISTORY_FILE}`);
+    setInterval(() => {
+      if (watchRoot) createJob(watchRoot, {});
+    }, watchSec * 1000);
+  }
+  if (cli.open) openBrowser(url);
+}
+
+function registerFsAndMiscRoutes(app: FastifyInstance, entryStore: EntryStore, prodMode: boolean) {
   // ---- local file operations (whitelist: inside a scanned root) ----
   app.post<{ Body: { path?: string } }>("/api/fs/open", (req, reply) => {
     const p = req.body?.path;
@@ -556,7 +593,7 @@ async function main() {
       return reply.code(404).send({ error: "not-found" });
     }
     await trash(abs);
-    const remaining = await store.deleteSubtree(normalizePath(abs)).catch(() => -1);
+    const remaining = await entryStore.deleteSubtree(normalizePath(abs)).catch(() => -1);
     return { ok: true, remaining };
   });
 
@@ -568,35 +605,8 @@ async function main() {
       return reply.code(404).send({ error: "not found" });
     }
     if (extname(req.url)) return reply.code(404).send({ error: "not found" });
-    return isProd ? reply.sendFile("index.html") : reply.html();
+    return prodMode ? reply.sendFile("index.html") : reply.html();
   });
-
-  if (!isProd) {
-    await app.vite.ready();
-  }
-  await app.listen({ port: cli.port, host: cli.host });
-  const url = `http://${cli.host}:${cli.port}`;
-  console.log(`[persist-tracker] server ${url} (store: ${store.mode})`);
-
-  // CLI conveniences: initial scan of a positional path + optional browser open.
-  let initialRoot: string | undefined;
-  if (cli.rootPath) {
-    initialRoot = resolve(cli.rootPath);
-    if (existsSync(initialRoot)) {
-      watchRoot = initialRoot;
-      const job = createJob(initialRoot, {});
-      console.log(`[persist-tracker] initial scan ${initialRoot} (job ${job.id})`);
-    } else {
-      console.warn(`[persist-tracker] path not found: ${initialRoot}`);
-    }
-  }
-  if (watchSec > 0 && watchRoot) {
-    console.log(`[persist-tracker] watch mode: re-scan every ${watchSec}s -> ${HISTORY_FILE}`);
-    setInterval(() => {
-      if (watchRoot) createJob(watchRoot, {});
-    }, watchSec * 1000);
-  }
-  if (cli.open) openBrowser(url);
 }
 
 void main().catch((err) => {

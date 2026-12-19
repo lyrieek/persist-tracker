@@ -209,28 +209,7 @@ export function SidePanel() {
 
   return (
     <section className="panel right" style={{ flex: 1 }}>
-      <div className="tabs" role="tablist">
-        <button type="button" className={tab === "tags" ? "active" : ""} onClick={() => setTab("tags")}>
-          {t("tags.title")}
-        </button>
-        <button type="button" className={tab === "watch" ? "active" : ""} onClick={() => setTab("watch")}>
-          {t("watch.title")}
-          {watchedTags.length > 0 ? ` (${watchedTags.length})` : ""}
-        </button>
-        <button type="button" className={tab === "ext" ? "active" : ""} onClick={() => setTab("ext")}>
-          {t("ext.title")}
-        </button>
-        <span style={{ flex: 1 }} />
-        <button
-          type="button"
-          className="icon-btn"
-          title={t("common.collapse")}
-          aria-label={t("common.collapse")}
-          onClick={() => setPanelCollapsed("right", true)}
-        >
-          »
-        </button>
-      </div>
+      <SidePanelTabs tab={tab} watchedCount={watchedTags.length} onSelectTab={setTab} onCollapse={() => setPanelCollapsed("right", true)} />
 
       <div className="tab-body">
         {tab === "tags" && (
@@ -360,96 +339,164 @@ export function SidePanel() {
         )}
 
         {tab === "watch" && (
-          <>
-            {watchedTags.length === 0 ? (
-              <p className="hint">{t("watch.none")}</p>
-            ) : (
-              watchedTags.map((id) => {
-                const def = allDefs.find((d) => d.id === id);
-                if (!def) return null;
-                const st = statsByTag[id];
-                const series = tagHistory[id] ?? [];
-                const max = Math.max(1, ...series.map((p) => p.bytes));
-                const delta = deltaOf.get(id);
-                return (
-                  <div key={id} className="watch-card">
-                    <div className="wc-head">
-                      <span className="dot" style={{ background: def.color, width: 10, height: 10, borderRadius: 3, display: "inline-block" }} />
-                      {defName(def)}
-                      <DeltaBadge delta={delta} />
-                    </div>
-                    <div className="wc-meta">
-                      {t("tags.bytes")}: {formatBytes(st?.bytes ?? 0)} · {t("tags.files")}: {formatCount(st?.files ?? 0)} · {t("tags.history")}:{" "}
-                      {t("tags.points", { count: series.length })}
-                    </div>
-                    {series.length > 0 && (
-                      <div className="spark" aria-hidden>
-                        {series.slice(-48).map((p, i, arr) => (
-                          <i
-                            key={`${p.ts}-${i}`}
-                            className={i === arr.length - 1 ? "last" : ""}
-                            style={{
-                              height: `${Math.max(4, (p.bytes / max) * 100)}%`,
-                              background: def.color,
-                            }}
-                            title={`${new Date(p.ts).toLocaleString()} · ${formatBytes(p.bytes)}`}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </>
+          <WatchTab watchedTags={watchedTags} allDefs={allDefs} statsByTag={statsByTag} tagHistory={tagHistory} deltaOf={deltaOf} defName={defName} />
         )}
 
         {tab === "ext" && (
-          <>
-            {extFilter !== null && (
-              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
-                <span className="hint">{t("ext.filterOn", { ext: extFilter || t("ext.none") })}</span>
-                <button type="button" className="btn" onClick={() => setExtFilter(extFilter)}>
-                  {t("ext.clearFilter")}
-                </button>
-              </div>
-            )}
-            {extList.length === 0 ? (
-              <p className="hint">{t("tree.empty")}</p>
-            ) : (
-              extList.map((e) => (
-                <div
-                  key={e.ext || "(none)"}
-                  className="ext-row"
-                  style={extFilter === e.ext ? { background: "var(--panel)", outline: "1px solid var(--accent)" } : undefined}
-                  title={e.ext ? `.${e.ext}` : t("ext.none")}
-                  onMouseEnter={() => setHoverExt(e.ext)}
-                  onMouseLeave={() => setHoverExt(null)}
-                  onClick={() => {
-                    setExtFilter(e.ext);
-                    if (!snapshot) return;
-                    const hit = snapshot.entries.find((en) => !en.isDir && (en.ext || "") === e.ext);
-                    if (hit) {
-                      expandTo(hit.parent);
-                      select(hit.path);
-                    }
-                  }}
-                >
-                  <span className="e">{e.ext ? `.${e.ext}` : t("ext.none")}</span>
-                  <div className="share-bar">
-                    <i style={{ width: `${(e.bytes / maxExtBytes) * 100}%`, background: "var(--accent)" }} />
-                  </div>
-                  <span className="meta">
-                    {formatCount(e.files)} {t("ext.files")} · {formatBytes(e.bytes)}
-                  </span>
-                </div>
-              ))
-            )}
-          </>
+          <ExtTab
+            extList={extList}
+            extFilter={extFilter}
+            maxExtBytes={maxExtBytes}
+            setExtFilter={setExtFilter}
+            setHoverExt={setHoverExt}
+            onSelectExt={(ext) => {
+              setExtFilter(ext);
+              if (!snapshot) return;
+              const hit = snapshot.entries.find((en) => !en.isDir && (en.ext || "") === ext);
+              if (hit) {
+                expandTo(hit.parent);
+                select(hit.path);
+              }
+            }}
+          />
         )}
       </div>
 
       {editorOpen && <TagEditorModal initial={editing} onClose={() => setEditorOpen(false)} onSave={upsertCustomTag} />}
     </section>
+  );
+}
+
+function SidePanelTabs({
+  tab,
+  watchedCount,
+  onSelectTab,
+  onCollapse,
+}: {
+  tab: Tab;
+  watchedCount: number;
+  onSelectTab: (t: Tab) => void;
+  onCollapse: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="tabs" role="tablist">
+      <button type="button" className={tab === "tags" ? "active" : ""} onClick={() => onSelectTab("tags")}>
+        {t("tags.title")}
+      </button>
+      <button type="button" className={tab === "watch" ? "active" : ""} onClick={() => onSelectTab("watch")}>
+        {t("watch.title")}
+        {watchedCount > 0 ? ` (${watchedCount})` : ""}
+      </button>
+      <button type="button" className={tab === "ext" ? "active" : ""} onClick={() => onSelectTab("ext")}>
+        {t("ext.title")}
+      </button>
+      <span style={{ flex: 1 }} />
+      <button type="button" className="icon-btn" title={t("common.collapse")} aria-label={t("common.collapse")} onClick={onCollapse}>
+        »
+      </button>
+    </div>
+  );
+}
+
+interface WatchTabProps {
+  watchedTags: string[];
+  allDefs: TagDef[];
+  statsByTag: Record<string, { files: number; bytes: number }>;
+  tagHistory: Record<string, { ts: number; bytes: number }[]>;
+  deltaOf: Map<string, TagDelta>;
+  defName: (d: TagDef) => string;
+}
+
+function WatchTab({ watchedTags, allDefs, statsByTag, tagHistory, deltaOf, defName }: WatchTabProps) {
+  const { t } = useTranslation();
+  if (watchedTags.length === 0) return <p className="hint">{t("watch.none")}</p>;
+  return (
+    <>
+      {watchedTags.map((id) => {
+        const def = allDefs.find((d) => d.id === id);
+        if (!def) return null;
+        const st = statsByTag[id];
+        const series = tagHistory[id] ?? [];
+        const max = Math.max(1, ...series.map((p) => p.bytes));
+        const delta = deltaOf.get(id);
+        return (
+          <div key={id} className="watch-card">
+            <div className="wc-head">
+              <span className="dot" style={{ background: def.color, width: 10, height: 10, borderRadius: 3, display: "inline-block" }} />
+              {defName(def)}
+              <DeltaBadge delta={delta} />
+            </div>
+            <div className="wc-meta">
+              {t("tags.bytes")}: {formatBytes(st?.bytes ?? 0)} · {t("tags.files")}: {formatCount(st?.files ?? 0)} · {t("tags.history")}:{" "}
+              {t("tags.points", { count: series.length })}
+            </div>
+            {series.length > 0 && (
+              <div className="spark" aria-hidden>
+                {series.slice(-48).map((p, i, arr) => (
+                  <i
+                    key={`${p.ts}-${i}`}
+                    className={i === arr.length - 1 ? "last" : ""}
+                    style={{
+                      height: `${Math.max(4, (p.bytes / max) * 100)}%`,
+                      background: def.color,
+                    }}
+                    title={`${new Date(p.ts).toLocaleString()} · ${formatBytes(p.bytes)}`}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+interface ExtTabProps {
+  extList: { ext: string; files: number; bytes: number }[];
+  extFilter: string | null;
+  maxExtBytes: number;
+  setExtFilter: (ext: string) => void;
+  setHoverExt: (ext: string | null) => void;
+  onSelectExt: (ext: string) => void;
+}
+
+function ExtTab({ extList, extFilter, maxExtBytes, setExtFilter, setHoverExt, onSelectExt }: ExtTabProps) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {extFilter !== null && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+          <span className="hint">{t("ext.filterOn", { ext: extFilter || t("ext.none") })}</span>
+          <button type="button" className="btn" onClick={() => setExtFilter(extFilter)}>
+            {t("ext.clearFilter")}
+          </button>
+        </div>
+      )}
+      {extList.length === 0 ? (
+        <p className="hint">{t("tree.empty")}</p>
+      ) : (
+        extList.map((e) => (
+          <div
+            key={e.ext || "(none)"}
+            className="ext-row"
+            style={extFilter === e.ext ? { background: "var(--panel)", outline: "1px solid var(--accent)" } : undefined}
+            title={e.ext ? `.${e.ext}` : t("ext.none")}
+            onMouseEnter={() => setHoverExt(e.ext)}
+            onMouseLeave={() => setHoverExt(null)}
+            onClick={() => onSelectExt(e.ext)}
+          >
+            <span className="e">{e.ext ? `.${e.ext}` : t("ext.none")}</span>
+            <div className="share-bar">
+              <i style={{ width: `${(e.bytes / maxExtBytes) * 100}%`, background: "var(--accent)" }} />
+            </div>
+            <span className="meta">
+              {formatCount(e.files)} {t("ext.files")} · {formatBytes(e.bytes)}
+            </span>
+          </div>
+        ))
+      )}
+    </>
   );
 }

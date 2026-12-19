@@ -140,46 +140,29 @@ export function ScanProgressModal({
     }
   }, [scanProgress, startedAt]);
 
-  const bytes = scanProgress?.bytes ?? 0;
-  const found = scanProgress?.found ?? 0;
-  const filesCount = scanProgress?.files ?? found;
-  const dirsCount = scanProgress?.dirs ?? 0;
-  const skippedCount = scanProgress?.skipped ?? 0;
-  const currentPath = scanProgress?.currentPath ?? targetPath;
+  const {
+    bytes,
+    filesCount,
+    dirsCount,
+    skippedCount,
+    currentPath,
+    fullCells,
+    activeFraction,
+    usedCells,
+    hasExpected,
+    expectedCells,
+    totalVisibleCells,
+    totalRows,
+    progressPct,
+    missingGapBytes,
+    showGapHint,
+    elapsedMs,
+  } = deriveProgressMetrics(scanProgress, targetPath, unitBytes, expectedBytes, scanning, scanError, finishedAt, nowMs, startedAt);
 
-  const fullCells = Math.floor(bytes / unitBytes);
-  const activeFraction = (bytes % unitBytes) / unitBytes;
-  const usedCells = fullCells + (activeFraction > 0 ? 1 : 0);
-  const hasExpected = Boolean(expectedBytes && expectedBytes > 0);
-  const expectedCells = hasExpected ? Math.max(1, Math.ceil(expectedBytes! / unitBytes)) : 0;
-  const totalVisibleCells = scanning
-    ? hasExpected
-      ? Math.max(expectedCells, usedCells)
-      : Math.max(80, (Math.floor(fullCells / COLS) + 2) * COLS)
-    : Math.max(0, usedCells);
-  const totalRows = Math.max(1, Math.ceil(totalVisibleCells / COLS));
-
-  const progressPct: number | null = !scanning && !scanError ? 100 : hasExpected ? Math.min(99, Math.max(0, (bytes / expectedBytes!) * 100)) : null;
-  const missingGapBytes = !scanning && !scanError && hasExpected && expectedBytes! > bytes ? expectedBytes! - bytes : 0;
-  const showGapHint = missingGapBytes > Math.max(50 * MB, (expectedBytes ?? 0) * 0.05);
-  const elapsedMs = (finishedAt ?? nowMs) - startedAt;
-
-  const { bytesPerSec, filesPerSec } = useMemo(() => {
-    const samples = rateSamplesRef.current;
-    if (samples.length >= 2) {
-      const first = samples[0]!;
-      const last = samples.at(-1)!;
-      const dt = (last.t - first.t) / 1000;
-      if (dt >= 0.2) {
-        return {
-          bytesPerSec: Math.max(0, (last.bytes - first.bytes) / dt),
-          filesPerSec: Math.max(0, (last.files - first.files) / dt),
-        };
-      }
-    }
-    const sec = Math.max(0.2, elapsedMs / 1000);
-    return { bytesPerSec: bytes / sec, filesPerSec: filesCount / sec };
-  }, [bytes, filesCount, elapsedMs]);
+  const { bytesPerSec, filesPerSec } = useMemo(
+    () => computeThroughput(rateSamplesRef.current, bytes, filesCount, elapsedMs),
+    [bytes, filesCount, elapsedMs],
+  );
 
   const isSmallFileDense = scanning && filesPerSec > 400 && bytesPerSec < 8 * MB;
 
@@ -191,72 +174,33 @@ export function ScanProgressModal({
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="scan-progress-title">
       <div className="modal-card scan-progress-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <div className="scan-progress-title-wrap">
-            <h2 id="scan-progress-title" className="modal-title">
-              {scanning ? t("scanProgress.titleScanning") : scanError ? t("scanProgress.titleError") : t("scanProgress.titleDone")}
-            </h2>
-            <span className="scan-progress-path-badge" title={targetPath}>
-              {targetPath}
-            </span>
-          </div>
-          <div className="scan-progress-header-actions">
-            <div className="seg" role="group" aria-label={t("scanProgress.scaleLabel")}>
-              {(
-                [
-                  [10485760, "10MB"],
-                  [104857600, "100MB"],
-                  [1073741824, "1GB"],
-                ] as const
-              ).map(([val, label]) => (
-                <button key={val} type="button" className={`seg-btn ${unitBytes === val ? "active" : ""}`} onClick={() => setUnitBytes(val)}>
-                  {label}
-                </button>
-              ))}
-            </div>
-            {scanning && (
-              <button type="button" className="btn" onClick={onMinimize} title={t("scanProgress.minimizeHint")}>
-                {t("scanProgress.minimize")}
-              </button>
-            )}
-            <button type="button" className="btn modal-close" onClick={scanning ? onMinimize : onClose} aria-label={t("common.close")}>
-              ×
-            </button>
-          </div>
-        </div>
+        <ScanProgressHeader
+          scanning={scanning}
+          scanError={scanError}
+          targetPath={targetPath}
+          unitBytes={unitBytes}
+          setUnitBytes={setUnitBytes}
+          onMinimize={onMinimize}
+          onClose={onClose}
+        />
 
         <div className="scan-progress-body">
-          <div className="scan-kpi-grid">
-            <div className="scan-kpi-card">
-              <div className="scan-kpi-label">{t("scanProgress.scannedSize")}</div>
-              <div className="scan-kpi-value">
-                {formatBytes(bytes)}
-                {hasExpected && <span className="scan-kpi-denom"> / {formatBytes(expectedBytes!)}</span>}
-              </div>
-              <div className="scan-kpi-sub">
-                {hasExpected && scanning
-                  ? t("scanProgress.blocksProgress", { done: fullCells, total: expectedCells, scale: scaleLabel })
-                  : t("scanProgress.blocksCount", { count: fullCells, scale: scaleLabel })}
-              </div>
-            </div>
-            <div className="scan-kpi-card">
-              <div className="scan-kpi-label">{t("scanProgress.itemsScanned")}</div>
-              <div className="scan-kpi-value">{filesCount.toLocaleString()}</div>
-              <div className="scan-kpi-sub">
-                {t("scanProgress.dirsAndSkipped", { dirs: dirsCount.toLocaleString(), skipped: skippedCount.toLocaleString() })}
-              </div>
-            </div>
-            <div className="scan-kpi-card">
-              <div className="scan-kpi-label">{t("scanProgress.throughput")}</div>
-              <div className="scan-kpi-value">{formatRate(bytesPerSec)}</div>
-              <div className="scan-kpi-sub">{Math.round(filesPerSec).toLocaleString()} files/s</div>
-            </div>
-            <div className="scan-kpi-card">
-              <div className="scan-kpi-label">{t("scanProgress.elapsed")}</div>
-              <div className="scan-kpi-value">{formatDuration(elapsedMs)}</div>
-              <div className="scan-kpi-sub">{t("scanProgress.gridLegendScale", { cell: scaleLabel, row: rowScaleLabel })}</div>
-            </div>
-          </div>
+          <ScanKpiGrid
+            bytes={bytes}
+            expectedBytes={expectedBytes}
+            hasExpected={hasExpected}
+            scanning={scanning}
+            fullCells={fullCells}
+            expectedCells={expectedCells}
+            scaleLabel={scaleLabel}
+            rowScaleLabel={rowScaleLabel}
+            filesCount={filesCount}
+            dirsCount={dirsCount}
+            skippedCount={skippedCount}
+            bytesPerSec={bytesPerSec}
+            filesPerSec={filesPerSec}
+            elapsedMs={elapsedMs}
+          />
 
           <div className="scan-current-bar">
             <span className="scan-current-label">{t("scanProgress.currentPath")}</span>
@@ -296,34 +240,232 @@ export function ScanProgressModal({
           />
         </div>
 
-        <div className="modal-footer">
-          <div className="modal-footer-summary hint">
-            {scanError ||
-              (scanning
-                ? t("scanProgress.footerScanning")
-                : t("scanProgress.footerDone", {
-                    size: formatBytes(bytes),
-                    files: filesCount.toLocaleString(),
-                    elapsed: formatDuration(elapsedMs),
-                  }))}
-          </div>
-          <div className="modal-footer-actions">
-            {scanning ? (
-              <>
-                <button type="button" className="btn" onClick={onMinimize}>
-                  {t("scanProgress.minimize")}
-                </button>
-                <button type="button" className="btn danger" onClick={onCancel}>
-                  {t("scanProgress.cancelKeepPartial")}
-                </button>
-              </>
-            ) : (
-              <button type="button" className="btn primary" onClick={onClose}>
-                {t("scanProgress.enterAnalysis")}
-              </button>
-            )}
-          </div>
+        <ScanProgressFooter
+          scanning={scanning}
+          scanError={scanError}
+          bytes={bytes}
+          filesCount={filesCount}
+          elapsedMs={elapsedMs}
+          onMinimize={onMinimize}
+          onCancel={onCancel}
+          onClose={onClose}
+        />
+      </div>
+    </div>
+  );
+}
+
+function deriveProgressMetrics(
+  scanProgress: ScanProgress | null,
+  targetPath: string,
+  unitBytes: GridUnitScale,
+  expectedBytes: number | null,
+  scanning: boolean,
+  scanError: string | null,
+  finishedAt: number | null,
+  nowMs: number,
+  startedAt: number,
+) {
+  const bytes = scanProgress?.bytes ?? 0;
+  const found = scanProgress?.found ?? 0;
+  const filesCount = scanProgress?.files ?? found;
+  const dirsCount = scanProgress?.dirs ?? 0;
+  const skippedCount = scanProgress?.skipped ?? 0;
+  const currentPath = scanProgress?.currentPath ?? targetPath;
+  const fullCells = Math.floor(bytes / unitBytes);
+  const activeFraction = (bytes % unitBytes) / unitBytes;
+  const usedCells = fullCells + (activeFraction > 0 ? 1 : 0);
+  const hasExpected = Boolean(expectedBytes && expectedBytes > 0);
+  const expectedCells = hasExpected ? Math.max(1, Math.ceil(expectedBytes! / unitBytes)) : 0;
+  const totalVisibleCells = scanning
+    ? hasExpected
+      ? Math.max(expectedCells, usedCells)
+      : Math.max(80, (Math.floor(fullCells / COLS) + 2) * COLS)
+    : Math.max(0, usedCells);
+  const totalRows = Math.max(1, Math.ceil(totalVisibleCells / COLS));
+  const progressPct: number | null = !scanning && !scanError ? 100 : hasExpected ? Math.min(99, Math.max(0, (bytes / expectedBytes!) * 100)) : null;
+  const missingGapBytes = !scanning && !scanError && hasExpected && expectedBytes! > bytes ? expectedBytes! - bytes : 0;
+  const showGapHint = missingGapBytes > Math.max(50 * MB, (expectedBytes ?? 0) * 0.05);
+  const elapsedMs = (finishedAt ?? nowMs) - startedAt;
+  return {
+    bytes,
+    filesCount,
+    dirsCount,
+    skippedCount,
+    currentPath,
+    fullCells,
+    activeFraction,
+    usedCells,
+    hasExpected,
+    expectedCells,
+    totalVisibleCells,
+    totalRows,
+    progressPct,
+    missingGapBytes,
+    showGapHint,
+    elapsedMs,
+  };
+}
+
+function computeThroughput(samples: { t: number; bytes: number; files: number }[], bytes: number, filesCount: number, elapsedMs: number) {
+  if (samples.length >= 2) {
+    const first = samples[0]!;
+    const last = samples.at(-1)!;
+    const dt = (last.t - first.t) / 1000;
+    if (dt >= 0.2) {
+      return {
+        bytesPerSec: Math.max(0, (last.bytes - first.bytes) / dt),
+        filesPerSec: Math.max(0, (last.files - first.files) / dt),
+      };
+    }
+  }
+  const sec = Math.max(0.2, elapsedMs / 1000);
+  return { bytesPerSec: bytes / sec, filesPerSec: filesCount / sec };
+}
+
+interface ScanProgressHeaderProps {
+  scanning: boolean;
+  scanError: string | null;
+  targetPath: string;
+  unitBytes: GridUnitScale;
+  setUnitBytes: (v: GridUnitScale) => void;
+  onMinimize: () => void;
+  onClose: () => void;
+}
+
+function ScanProgressHeader({ scanning, scanError, targetPath, unitBytes, setUnitBytes, onMinimize, onClose }: ScanProgressHeaderProps) {
+  const { t } = useTranslation();
+  return (
+    <div className="modal-header">
+      <div className="scan-progress-title-wrap">
+        <h2 id="scan-progress-title" className="modal-title">
+          {scanning ? t("scanProgress.titleScanning") : scanError ? t("scanProgress.titleError") : t("scanProgress.titleDone")}
+        </h2>
+        <span className="scan-progress-path-badge" title={targetPath}>
+          {targetPath}
+        </span>
+      </div>
+      <div className="scan-progress-header-actions">
+        <div className="seg" role="group" aria-label={t("scanProgress.scaleLabel")}>
+          {(
+            [
+              [10485760, "10MB"],
+              [104857600, "100MB"],
+              [1073741824, "1GB"],
+            ] as const
+          ).map(([val, label]) => (
+            <button key={val} type="button" className={`seg-btn ${unitBytes === val ? "active" : ""}`} onClick={() => setUnitBytes(val)}>
+              {label}
+            </button>
+          ))}
         </div>
+        {scanning && (
+          <button type="button" className="btn" onClick={onMinimize} title={t("scanProgress.minimizeHint")}>
+            {t("scanProgress.minimize")}
+          </button>
+        )}
+        <button type="button" className="btn modal-close" onClick={scanning ? onMinimize : onClose} aria-label={t("common.close")}>
+          ×
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface ScanKpiGridProps {
+  bytes: number;
+  expectedBytes: number | null;
+  hasExpected: boolean;
+  scanning: boolean;
+  fullCells: number;
+  expectedCells: number;
+  scaleLabel: string;
+  rowScaleLabel: string;
+  filesCount: number;
+  dirsCount: number;
+  skippedCount: number;
+  bytesPerSec: number;
+  filesPerSec: number;
+  elapsedMs: number;
+}
+
+function ScanKpiGrid(p: ScanKpiGridProps) {
+  const { t } = useTranslation();
+  return (
+    <div className="scan-kpi-grid">
+      <div className="scan-kpi-card">
+        <div className="scan-kpi-label">{t("scanProgress.scannedSize")}</div>
+        <div className="scan-kpi-value">
+          {formatBytes(p.bytes)}
+          {p.hasExpected && <span className="scan-kpi-denom"> / {formatBytes(p.expectedBytes!)}</span>}
+        </div>
+        <div className="scan-kpi-sub">
+          {p.hasExpected && p.scanning
+            ? t("scanProgress.blocksProgress", { done: p.fullCells, total: p.expectedCells, scale: p.scaleLabel })
+            : t("scanProgress.blocksCount", { count: p.fullCells, scale: p.scaleLabel })}
+        </div>
+      </div>
+      <div className="scan-kpi-card">
+        <div className="scan-kpi-label">{t("scanProgress.itemsScanned")}</div>
+        <div className="scan-kpi-value">{p.filesCount.toLocaleString()}</div>
+        <div className="scan-kpi-sub">
+          {t("scanProgress.dirsAndSkipped", { dirs: p.dirsCount.toLocaleString(), skipped: p.skippedCount.toLocaleString() })}
+        </div>
+      </div>
+      <div className="scan-kpi-card">
+        <div className="scan-kpi-label">{t("scanProgress.throughput")}</div>
+        <div className="scan-kpi-value">{formatRate(p.bytesPerSec)}</div>
+        <div className="scan-kpi-sub">{Math.round(p.filesPerSec).toLocaleString()} files/s</div>
+      </div>
+      <div className="scan-kpi-card">
+        <div className="scan-kpi-label">{t("scanProgress.elapsed")}</div>
+        <div className="scan-kpi-value">{formatDuration(p.elapsedMs)}</div>
+        <div className="scan-kpi-sub">{t("scanProgress.gridLegendScale", { cell: p.scaleLabel, row: p.rowScaleLabel })}</div>
+      </div>
+    </div>
+  );
+}
+
+interface ScanProgressFooterProps {
+  scanning: boolean;
+  scanError: string | null;
+  bytes: number;
+  filesCount: number;
+  elapsedMs: number;
+  onMinimize: () => void;
+  onCancel: () => void;
+  onClose: () => void;
+}
+
+function ScanProgressFooter({ scanning, scanError, bytes, filesCount, elapsedMs, onMinimize, onCancel, onClose }: ScanProgressFooterProps) {
+  const { t } = useTranslation();
+  return (
+    <div className="modal-footer">
+      <div className="modal-footer-summary hint">
+        {scanError ||
+          (scanning
+            ? t("scanProgress.footerScanning")
+            : t("scanProgress.footerDone", {
+                size: formatBytes(bytes),
+                files: filesCount.toLocaleString(),
+                elapsed: formatDuration(elapsedMs),
+              }))}
+      </div>
+      <div className="modal-footer-actions">
+        {scanning ? (
+          <>
+            <button type="button" className="btn" onClick={onMinimize}>
+              {t("scanProgress.minimize")}
+            </button>
+            <button type="button" className="btn danger" onClick={onCancel}>
+              {t("scanProgress.cancelKeepPartial")}
+            </button>
+          </>
+        ) : (
+          <button type="button" className="btn primary" onClick={onClose}>
+            {t("scanProgress.enterAnalysis")}
+          </button>
+        )}
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { ageDays, clamp, formatBytes, hashColor } from "../domain/format";
 import { squarifyLayout } from "../domain/treemapLayout";
@@ -223,79 +224,7 @@ export function TreemapView() {
     return (node.entry.ext || "") !== activeExt;
   };
 
-  const layout = useMemo(() => {
-    if (!current || size.w < 10 || size.h < 10) return null;
-    const visible = current.children.filter((c) => c.size > 0);
-    const pruned = pruneChildren(visible, maxNodes);
-    const children: TmDatum[] = pruned.items.map((n) => ({
-      name: n.entry.name,
-      value: Math.max(1, n.size),
-      node: n,
-    }));
-    if (pruned.hasOthers) {
-      children.push({
-        name: t("treemap.others", { count: pruned.othersCount }),
-        value: Math.max(1, pruned.othersSize),
-        othersCount: pruned.othersCount,
-      });
-    }
-    if (children.length === 0) return { items: [] as LayoutItem[], pruned };
-
-    // Use padding=0 and snap edges to integer pixels so blocks fill 100% of treemap-wrap.
-    const rects = squarifyLayout(
-      children.map((c) => c.value),
-      size.w,
-      size.h,
-      0,
-    );
-
-    const items: LayoutItem[] = children.map((d, i) => {
-      const r = rects[i]!;
-      const rect = snapRect(r.x, r.y, r.w, r.h);
-      const node = d.node;
-
-      if (node && node.entry.isDir && node.children.length > 0 && rect.w >= NESTED_MIN_W && rect.h >= NESTED_MIN_H) {
-        const innerVis = node.children.filter((c) => c.size > 0);
-        if (innerVis.length > 0) {
-          const innerPruned = pruneChildren(innerVis, NESTED_MAX_CHILDREN);
-          const innerData: TmDatum[] = innerPruned.items.map((cn) => ({
-            name: cn.entry.name,
-            value: Math.max(1, cn.size),
-            node: cn,
-          }));
-          if (innerPruned.hasOthers) {
-            innerData.push({
-              name: t("treemap.others", { count: innerPruned.othersCount }),
-              value: Math.max(1, innerPruned.othersSize),
-              othersCount: innerPruned.othersCount,
-            });
-          }
-          const innerW = Math.max(0, rect.w - 4);
-          const innerH = Math.max(0, rect.h - DIR_HEADER_H - 2);
-          if (innerW >= 16 && innerH >= 16) {
-            const innerRects = squarifyLayout(
-              innerData.map((c) => c.value),
-              innerW,
-              innerH,
-              0,
-            );
-            const nested: NestedChild[] = innerData.map((cd, j) => {
-              const ir = innerRects[j]!;
-              return {
-                d: cd,
-                rect: snapRect(rect.x + 2 + ir.x, rect.y + DIR_HEADER_H + ir.y, ir.w, ir.h),
-              };
-            });
-            return { d, rect, dirHeaderH: DIR_HEADER_H, nested };
-          }
-        }
-      }
-
-      return { d, rect, dirHeaderH: 0 };
-    });
-
-    return { items, pruned };
-  }, [current, maxNodes, size, t]);
+  const layout = useMemo(() => computeTreemapLayout(current, maxNodes, size, t), [current, maxNodes, size, t]);
 
   if (!tree || !current) {
     return (
@@ -310,38 +239,7 @@ export function TreemapView() {
 
   const parentSize = Math.max(1, current.size);
   const strokeCol = skin.vars["--bg2"] ?? "rgba(6, 10, 18, 0.7)";
-
-  const legend = (() => {
-    if (colorMode === "age") return null;
-    if (colorMode === "ext") {
-      const byExt = new Map<string, number>();
-      for (const c of current.children) {
-        if (c.entry.isDir) continue;
-        byExt.set(c.entry.ext || "", (byExt.get(c.entry.ext || "") ?? 0) + c.size);
-      }
-      return [...byExt.entries()]
-        .toSorted((a, b) => b[1] - a[1])
-        .slice(0, 8)
-        .map(([ext]) => ({
-          key: ext || "(none)",
-          label: ext ? `.${ext}` : t("ext.none"),
-          color: paletteColor(skin.palette, ext || "(none)"),
-        }));
-    }
-    const byTag = new Map<string, number>();
-    for (const c of current.children) {
-      const dom = c.entry.isDir ? dominantTag(c, priority) : (entryTags[c.entry.path] ?? [])[0];
-      if (dom) byTag.set(dom, (byTag.get(dom) ?? 0) + c.size);
-    }
-    return [...byTag.entries()]
-      .toSorted((a, b) => b[1] - a[1])
-      .slice(0, 8)
-      .map(([id]) => ({
-        key: id,
-        label: defOf(id) ? t(defOf(id)!.nameKey ?? defOf(id)!.name) : id,
-        color: defColor(id) ?? hashColor(id),
-      }));
-  })();
+  const legend = computeTreemapLegend(current, colorMode, skin, priority, entryTags, defOf, defColor, t);
 
   const handleMouseMove = (e: React.MouseEvent, node?: TreeNode, others?: number) => {
     const rect = wrapRef.current?.getBoundingClientRect();
@@ -355,73 +253,23 @@ export function TreemapView() {
     });
   };
 
-  const renderTile = (key: string, clipId: string, d: TmDatum, rect: SnappedRect, isNested: boolean) => {
-    if (rect.w <= 0 || rect.h <= 0) return null;
-    const isOthers = d.othersCount !== undefined;
-    const node = d.node;
-    const selected = node ? selectedPath === node.entry.path : false;
-    const hovered = node ? hoverPath === node.entry.path && !selected : false;
-    const dimmed = node ? isDimmed(node) : false;
-    const bg = isOthers ? skin.othersColor : node ? colorOf(node) : skin.othersColor;
-    const pct = Math.round((d.value / parentSize) * 1000) / 10;
-    const showLabel = rect.w > 46 && rect.h > 20;
-    const showSub = rect.w > 84 && rect.h > 36;
-
-    return (
-      <g
-        key={key}
-        className={`treemap-node ${selected ? "selected" : ""} ${hovered ? "hovered" : ""} ${dimmed ? "dimmed" : ""}`}
-        onMouseMove={(e) => {
-          e.stopPropagation();
-          handleMouseMove(e, node, d.othersCount);
-        }}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (node) {
-            select(node.entry.path);
-            expandTo(node.entry.path);
-          }
-        }}
-        onDoubleClick={(e) => {
-          e.stopPropagation();
-          if (node?.entry.isDir) navigate(node.entry.path);
-          else if (isOthers && !isNested) setMaxNodes(Math.min(20000, maxNodes * 4));
-        }}
-      >
-        <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill={bg} stroke={strokeCol} strokeWidth={isNested ? 0.75 : 1} />
-        {cushion && rect.w > 3 && rect.h > 3 && (
-          <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill="url(#tm-cushion-grad)" pointerEvents="none" />
-        )}
-        {showLabel && (
-          <>
-            <clipPath id={clipId}>
-              <rect x={rect.x + 3} y={rect.y + 2} width={Math.max(0, rect.w - 6)} height={Math.max(0, rect.h - 4)} />
-            </clipPath>
-            <g clipPath={`url(#${clipId})`} pointerEvents="none">
-              <text x={rect.x + 6} y={rect.y + 14} className="treemap-svg-lbl">
-                {truncateLabel(isOthers ? d.name : node!.entry.name, rect.w - 12)}
-              </text>
-              {showSub && (
-                <text x={rect.x + 6} y={rect.y + 27} className="treemap-svg-sub">
-                  {truncateLabel(`${formatBytes(d.value)} · ${pct}%`, rect.w - 12, 6.0)}
-                </text>
-              )}
-            </g>
-          </>
-        )}
-        {(selected || hovered) && (
-          <rect
-            x={rect.x + 1.5}
-            y={rect.y + 1.5}
-            width={Math.max(0, rect.w - 3)}
-            height={Math.max(0, rect.h - 3)}
-            fill="none"
-            className="treemap-highlight"
-            pointerEvents="none"
-          />
-        )}
-      </g>
-    );
+  const tileCtx: TileContext = {
+    selectedPath,
+    hoverPath,
+    isDimmed,
+    colorOf,
+    othersColor: skin.othersColor,
+    strokeCol,
+    parentSize,
+    cushion,
+    maxNodes,
+    onMouseMove: handleMouseMove,
+    onSelect: (path) => {
+      select(path);
+      expandTo(path);
+    },
+    onNavigate: navigate,
+    onExpandOthers: () => setMaxNodes(Math.min(20000, maxNodes * 4)),
   };
 
   return (
@@ -449,126 +297,346 @@ export function TreemapView() {
               if (rect.w <= 0 || rect.h <= 0) return null;
               const node = d.node;
               const baseKey = node ? node.entry.path : `others-${d.othersCount}`;
-
               if (!nested || !node) {
-                return renderTile(baseKey, `tm-c-${idx}`, d, rect, false);
+                return <TreemapTile key={baseKey} clipId={`tm-c-${idx}`} d={d} rect={rect} isNested={false} ctx={tileCtx} />;
               }
-
-              const selected = selectedPath === node.entry.path;
-              const hovered = hoverPath === node.entry.path && !selected;
-              const dimmed = isDimmed(node);
-              const dirColor = colorOf(node);
-              const pct = Math.round((d.value / parentSize) * 1000) / 10;
-              const dirClipId = `tm-dc-${idx}`;
-
-              return (
-                <g key={baseKey} className={`treemap-dir-group ${dimmed ? "dimmed" : ""}`}>
-                  {/* Directory outer frame */}
-                  <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill={dirColor} stroke={strokeCol} strokeWidth={1} />
-                  <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill="#000000" fillOpacity={0.28} pointerEvents="none" />
-                  {/* Directory header bar */}
-                  <g
-                    className="treemap-dir-head"
-                    onMouseMove={(e) => {
-                      e.stopPropagation();
-                      handleMouseMove(e, node);
-                    }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      select(node.entry.path);
-                      expandTo(node.entry.path);
-                    }}
-                    onDoubleClick={(e) => {
-                      e.stopPropagation();
-                      navigate(node.entry.path);
-                    }}
-                  >
-                    <rect x={rect.x + 1} y={rect.y + 1} width={Math.max(0, rect.w - 2)} height={DIR_HEADER_H - 1} fill="transparent" />
-                    <clipPath id={dirClipId}>
-                      <rect x={rect.x + 4} y={rect.y + 1} width={Math.max(0, rect.w - 8)} height={DIR_HEADER_H - 2} />
-                    </clipPath>
-                    <text x={rect.x + 6} y={rect.y + 13} clipPath={`url(#${dirClipId})`} className="treemap-svg-dir-lbl" pointerEvents="none">
-                      {truncateLabel(`📁 ${node.entry.name} · ${formatBytes(d.value)} (${pct}%)`, rect.w - 12, 6.8)}
-                    </text>
-                  </g>
-                  {/* Nested children */}
-                  {nested.map((child, j) => {
-                    const cKey = child.d.node ? child.d.node.entry.path : `${baseKey}-others-${j}`;
-                    return renderTile(cKey, `tm-nc-${idx}-${j}`, child.d, child.rect, true);
-                  })}
-                  {(selected || hovered) && (
-                    <rect
-                      x={rect.x + 1.5}
-                      y={rect.y + 1.5}
-                      width={Math.max(0, rect.w - 3)}
-                      height={Math.max(0, rect.h - 3)}
-                      fill="none"
-                      className="treemap-highlight"
-                      pointerEvents="none"
-                    />
-                  )}
-                </g>
-              );
+              return <TreemapDirGroup key={baseKey} idx={idx} d={d} node={node} rect={rect} nested={nested} ctx={tileCtx} />;
             })}
           </svg>
         )}
         {hover && (hover.node || hover.others !== undefined) && (
-          <div
-            className="treemap-tooltip"
-            style={{
-              left: Math.min(hover.x, Math.max(0, size.w - 350)),
-              top: Math.min(hover.y, Math.max(0, size.h - 140)),
-            }}
-          >
-            {hover.node ? (
-              <>
-                <div className="tt-name">{hover.node.entry.name}</div>
-                <div className="tt-path">{hover.node.entry.path}</div>
-                <div style={{ marginTop: 4 }}>
-                  {formatBytes(hover.node.size)} ·{" "}
-                  {t("treemap.shareOfParent", {
-                    pct: Math.round((hover.node.size / parentSize) * 1000) / 10,
-                  })}
-                  {hover.node.entry.mtime > 0 && <> · {new Date(hover.node.entry.mtime).toLocaleDateString()}</>}
-                </div>
-                <div className="chips" style={{ marginTop: 5 }}>
-                  {(entryTags[hover.node.entry.path] ?? []).slice(0, 5).map((id) => (
-                    <span key={id} className="chip">
-                      <span className="dot" style={{ background: defColor(id) ?? "#888" }} />
-                      {defOf(id) ? t(defOf(id)!.nameKey ?? defOf(id)!.name) : id}
-                    </span>
-                  ))}
-                  {hover.node.entry.isDir && (entryTags[hover.node.entry.path] ?? []).length === 0 && <span className="hint">—</span>}
-                </div>
-              </>
-            ) : (
-              <div className="tt-name">{t("treemap.others", { count: hover.others ?? 0 })}</div>
-            )}
-          </div>
+          <TreemapTooltip hover={hover} size={size} parentSize={parentSize} entryTags={entryTags} defOf={defOf} defColor={defColor} />
         )}
       </div>
-      <div className="treemap-foot">
-        <span>{t("treemap.clickHint")}</span>
-        <span>{t("treemap.backHint")}</span>
-        {layout?.pruned.hasOthers && (
-          <span>
-            {t("treemap.others", { count: layout.pruned.othersCount })} · {formatBytes(layout.pruned.othersSize)}
-          </span>
-        )}
-        <span style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-          {t("treemap.legend")}:
-          {colorMode === "age" ? (
-            <span className="age-bar" title={t("toolbar.byAge")} />
-          ) : (
-            (legend ?? []).map((item) => (
-              <span key={item.key} className="chip" style={{ padding: "1px 7px" }}>
-                <span className="dot" style={{ background: item.color }} />
-                {item.label}
-              </span>
-            ))
-          )}
-        </span>
-      </div>
+      <TreemapFooter layout={layout} colorMode={colorMode} legend={legend} />
     </>
+  );
+}
+
+interface TileContext {
+  selectedPath: string | null;
+  hoverPath: string | null;
+  isDimmed: (node: TreeNode) => boolean;
+  colorOf: (node: TreeNode) => string;
+  othersColor: string;
+  strokeCol: string;
+  parentSize: number;
+  cushion: boolean;
+  maxNodes: number;
+  onMouseMove: (e: React.MouseEvent, node?: TreeNode, others?: number) => void;
+  onSelect: (path: string) => void;
+  onNavigate: (path: string) => void;
+  onExpandOthers: () => void;
+}
+
+function computeTreemapLayout(current: TreeNode | undefined, maxNodes: number, size: { w: number; h: number }, t: TFunction) {
+  if (!current || size.w < 10 || size.h < 10) return null;
+  const visible = current.children.filter((c) => c.size > 0);
+  const pruned = pruneChildren(visible, maxNodes);
+  const children: TmDatum[] = pruned.items.map((n) => ({ name: n.entry.name, value: Math.max(1, n.size), node: n }));
+  if (pruned.hasOthers) {
+    children.push({
+      name: t("treemap.others", { count: pruned.othersCount }),
+      value: Math.max(1, pruned.othersSize),
+      othersCount: pruned.othersCount,
+    });
+  }
+  if (children.length === 0) return { items: [] as LayoutItem[], pruned };
+
+  const rects = squarifyLayout(
+    children.map((c) => c.value),
+    size.w,
+    size.h,
+    0,
+  );
+  const items: LayoutItem[] = children.map((d, i) => {
+    const r = rects[i]!;
+    const rect = snapRect(r.x, r.y, r.w, r.h);
+    const node = d.node;
+    if (node && node.entry.isDir && node.children.length > 0 && rect.w >= NESTED_MIN_W && rect.h >= NESTED_MIN_H) {
+      const innerVis = node.children.filter((c) => c.size > 0);
+      if (innerVis.length > 0) {
+        const innerPruned = pruneChildren(innerVis, NESTED_MAX_CHILDREN);
+        const innerData: TmDatum[] = innerPruned.items.map((cn) => ({ name: cn.entry.name, value: Math.max(1, cn.size), node: cn }));
+        if (innerPruned.hasOthers) {
+          innerData.push({
+            name: t("treemap.others", { count: innerPruned.othersCount }),
+            value: Math.max(1, innerPruned.othersSize),
+            othersCount: innerPruned.othersCount,
+          });
+        }
+        const innerW = Math.max(0, rect.w - 4);
+        const innerH = Math.max(0, rect.h - DIR_HEADER_H - 2);
+        if (innerW >= 16 && innerH >= 16) {
+          const innerRects = squarifyLayout(
+            innerData.map((c) => c.value),
+            innerW,
+            innerH,
+            0,
+          );
+          const nested: NestedChild[] = innerData.map((cd, j) => {
+            const ir = innerRects[j]!;
+            return { d: cd, rect: snapRect(rect.x + 2 + ir.x, rect.y + DIR_HEADER_H + ir.y, ir.w, ir.h) };
+          });
+          return { d, rect, dirHeaderH: DIR_HEADER_H, nested };
+        }
+      }
+    }
+    return { d, rect, dirHeaderH: 0 };
+  });
+  return { items, pruned };
+}
+
+function computeTreemapLegend(
+  current: TreeNode,
+  colorMode: string,
+  skin: { palette: string[] },
+  priority: Map<string, number>,
+  entryTags: Record<string, string[]>,
+  defOf: (id: string) => { nameKey?: string; name: string } | undefined,
+  defColor: (id: string) => string | undefined,
+  t: TFunction,
+) {
+  if (colorMode === "age") return null;
+  if (colorMode === "ext") {
+    const byExt = new Map<string, number>();
+    for (const c of current.children) {
+      if (c.entry.isDir) continue;
+      byExt.set(c.entry.ext || "", (byExt.get(c.entry.ext || "") ?? 0) + c.size);
+    }
+    return [...byExt.entries()]
+      .toSorted((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([ext]) => ({ key: ext || "(none)", label: ext ? `.${ext}` : t("ext.none"), color: paletteColor(skin.palette, ext || "(none)") }));
+  }
+  const byTag = new Map<string, number>();
+  for (const c of current.children) {
+    const dom = c.entry.isDir ? dominantTag(c, priority) : (entryTags[c.entry.path] ?? [])[0];
+    if (dom) byTag.set(dom, (byTag.get(dom) ?? 0) + c.size);
+  }
+  return [...byTag.entries()]
+    .toSorted((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([id]) => ({ key: id, label: defOf(id) ? t(defOf(id)!.nameKey ?? defOf(id)!.name) : id, color: defColor(id) ?? hashColor(id) }));
+}
+
+function TreemapTile({ clipId, d, rect, isNested, ctx }: { clipId: string; d: TmDatum; rect: SnappedRect; isNested: boolean; ctx: TileContext }) {
+  if (rect.w <= 0 || rect.h <= 0) return null;
+  const isOthers = d.othersCount !== undefined;
+  const node = d.node;
+  const selected = node ? ctx.selectedPath === node.entry.path : false;
+  const hovered = node ? ctx.hoverPath === node.entry.path && !selected : false;
+  const dimmed = node ? ctx.isDimmed(node) : false;
+  const bg = isOthers ? ctx.othersColor : node ? ctx.colorOf(node) : ctx.othersColor;
+  const pct = Math.round((d.value / ctx.parentSize) * 1000) / 10;
+  const showLabel = rect.w > 46 && rect.h > 20;
+  const showSub = rect.w > 84 && rect.h > 36;
+
+  return (
+    <g
+      className={`treemap-node ${selected ? "selected" : ""} ${hovered ? "hovered" : ""} ${dimmed ? "dimmed" : ""}`}
+      onMouseMove={(e) => {
+        e.stopPropagation();
+        ctx.onMouseMove(e, node, d.othersCount);
+      }}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (node) ctx.onSelect(node.entry.path);
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        if (node?.entry.isDir) ctx.onNavigate(node.entry.path);
+        else if (isOthers && !isNested) ctx.onExpandOthers();
+      }}
+    >
+      <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill={bg} stroke={ctx.strokeCol} strokeWidth={isNested ? 0.75 : 1} />
+      {ctx.cushion && rect.w > 3 && rect.h > 3 && (
+        <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill="url(#tm-cushion-grad)" pointerEvents="none" />
+      )}
+      {showLabel && (
+        <>
+          <clipPath id={clipId}>
+            <rect x={rect.x + 3} y={rect.y + 2} width={Math.max(0, rect.w - 6)} height={Math.max(0, rect.h - 4)} />
+          </clipPath>
+          <g clipPath={`url(#${clipId})`} pointerEvents="none">
+            <text x={rect.x + 6} y={rect.y + 14} className="treemap-svg-lbl">
+              {truncateLabel(isOthers ? d.name : node!.entry.name, rect.w - 12)}
+            </text>
+            {showSub && (
+              <text x={rect.x + 6} y={rect.y + 27} className="treemap-svg-sub">
+                {truncateLabel(`${formatBytes(d.value)} · ${pct}%`, rect.w - 12, 6.0)}
+              </text>
+            )}
+          </g>
+        </>
+      )}
+      {(selected || hovered) && (
+        <rect
+          x={rect.x + 1.5}
+          y={rect.y + 1.5}
+          width={Math.max(0, rect.w - 3)}
+          height={Math.max(0, rect.h - 3)}
+          fill="none"
+          className="treemap-highlight"
+          pointerEvents="none"
+        />
+      )}
+    </g>
+  );
+}
+
+function TreemapDirGroup({
+  idx,
+  d,
+  node,
+  rect,
+  nested,
+  ctx,
+}: {
+  idx: number;
+  d: TmDatum;
+  node: TreeNode;
+  rect: SnappedRect;
+  nested: NestedChild[];
+  ctx: TileContext;
+}) {
+  const selected = ctx.selectedPath === node.entry.path;
+  const hovered = ctx.hoverPath === node.entry.path && !selected;
+  const dimmed = ctx.isDimmed(node);
+  const dirColor = ctx.colorOf(node);
+  const pct = Math.round((d.value / ctx.parentSize) * 1000) / 10;
+  const dirClipId = `tm-dc-${idx}`;
+
+  return (
+    <g className={`treemap-dir-group ${dimmed ? "dimmed" : ""}`}>
+      <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill={dirColor} stroke={ctx.strokeCol} strokeWidth={1} />
+      <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill="#000000" fillOpacity={0.28} pointerEvents="none" />
+      <g
+        className="treemap-dir-head"
+        onMouseMove={(e) => {
+          e.stopPropagation();
+          ctx.onMouseMove(e, node);
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          ctx.onSelect(node.entry.path);
+        }}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          ctx.onNavigate(node.entry.path);
+        }}
+      >
+        <rect x={rect.x + 1} y={rect.y + 1} width={Math.max(0, rect.w - 2)} height={DIR_HEADER_H - 1} fill="transparent" />
+        <clipPath id={dirClipId}>
+          <rect x={rect.x + 4} y={rect.y + 1} width={Math.max(0, rect.w - 8)} height={DIR_HEADER_H - 2} />
+        </clipPath>
+        <text x={rect.x + 6} y={rect.y + 13} clipPath={`url(#${dirClipId})`} className="treemap-svg-dir-lbl" pointerEvents="none">
+          {truncateLabel(`📁 ${node.entry.name} · ${formatBytes(d.value)} (${pct}%)`, rect.w - 12, 6.8)}
+        </text>
+      </g>
+      {nested.map((child, j) => {
+        const cKey = child.d.node ? child.d.node.entry.path : `${node.entry.path}-others-${j}`;
+        return <TreemapTile key={cKey} clipId={`tm-nc-${idx}-${j}`} d={child.d} rect={child.rect} isNested={true} ctx={ctx} />;
+      })}
+      {(selected || hovered) && (
+        <rect
+          x={rect.x + 1.5}
+          y={rect.y + 1.5}
+          width={Math.max(0, rect.w - 3)}
+          height={Math.max(0, rect.h - 3)}
+          fill="none"
+          className="treemap-highlight"
+          pointerEvents="none"
+        />
+      )}
+    </g>
+  );
+}
+
+function TreemapTooltip({
+  hover,
+  size,
+  parentSize,
+  entryTags,
+  defOf,
+  defColor,
+}: {
+  hover: { x: number; y: number; node?: TreeNode; others?: number };
+  size: { w: number; h: number };
+  parentSize: number;
+  entryTags: Record<string, string[]>;
+  defOf: (id: string) => { nameKey?: string; name: string } | undefined;
+  defColor: (id: string) => string | undefined;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div
+      className="treemap-tooltip"
+      style={{
+        left: Math.min(hover.x, Math.max(0, size.w - 350)),
+        top: Math.min(hover.y, Math.max(0, size.h - 140)),
+      }}
+    >
+      {hover.node ? (
+        <>
+          <div className="tt-name">{hover.node.entry.name}</div>
+          <div className="tt-path">{hover.node.entry.path}</div>
+          <div style={{ marginTop: 4 }}>
+            {formatBytes(hover.node.size)} ·{" "}
+            {t("treemap.shareOfParent", {
+              pct: Math.round((hover.node.size / parentSize) * 1000) / 10,
+            })}
+            {hover.node.entry.mtime > 0 && <> · {new Date(hover.node.entry.mtime).toLocaleDateString()}</>}
+          </div>
+          <div className="chips" style={{ marginTop: 5 }}>
+            {(entryTags[hover.node.entry.path] ?? []).slice(0, 5).map((id) => (
+              <span key={id} className="chip">
+                <span className="dot" style={{ background: defColor(id) ?? "#888" }} />
+                {defOf(id) ? t(defOf(id)!.nameKey ?? defOf(id)!.name) : id}
+              </span>
+            ))}
+            {hover.node.entry.isDir && (entryTags[hover.node.entry.path] ?? []).length === 0 && <span className="hint">—</span>}
+          </div>
+        </>
+      ) : (
+        <div className="tt-name">{t("treemap.others", { count: hover.others ?? 0 })}</div>
+      )}
+    </div>
+  );
+}
+
+function TreemapFooter({
+  layout,
+  colorMode,
+  legend,
+}: {
+  layout: ReturnType<typeof computeTreemapLayout>;
+  colorMode: string;
+  legend: { key: string; label: string; color: string }[] | null;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="treemap-foot">
+      <span>{t("treemap.clickHint")}</span>
+      <span>{t("treemap.backHint")}</span>
+      {layout?.pruned.hasOthers && (
+        <span>
+          {t("treemap.others", { count: layout.pruned.othersCount })} · {formatBytes(layout.pruned.othersSize)}
+        </span>
+      )}
+      <span style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+        {t("treemap.legend")}:
+        {colorMode === "age" ? (
+          <span className="age-bar" title={t("toolbar.byAge")} />
+        ) : (
+          (legend ?? []).map((item) => (
+            <span key={item.key} className="chip" style={{ padding: "1px 7px" }}>
+              <span className="dot" style={{ background: item.color }} />
+              {item.label}
+            </span>
+          ))
+        )}
+      </span>
+    </div>
   );
 }

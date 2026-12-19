@@ -24,6 +24,45 @@ function collectNodes(root: TreeNode): Map<string, TreeNode> {
   return map;
 }
 
+interface TreeContextMenuProps {
+  menu: { x: number; y: number; path: string };
+  onClose: () => void;
+  onAction: (action: "open" | "copy" | "trash") => void;
+}
+
+function TreeContextMenu({ menu, onClose, onAction }: TreeContextMenuProps) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <div
+        style={{ position: "fixed", inset: 0, zIndex: 59 }}
+        onClick={onClose}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onClose();
+        }}
+      />
+      <div className="context-menu" style={{ left: menu.x, top: menu.y }} role="menu">
+        <button type="button" disabled={STATIC_MODE} title={STATIC_MODE ? t("fs.staticUnavailable") : undefined} onClick={() => onAction("open")}>
+          {t("fs.open")}
+        </button>
+        <button type="button" onClick={() => onAction("copy")}>
+          {t("fs.copyPath")}
+        </button>
+        <button
+          type="button"
+          className="danger"
+          disabled={STATIC_MODE}
+          title={STATIC_MODE ? t("fs.staticUnavailable") : undefined}
+          onClick={() => onAction("trash")}
+        >
+          {t("fs.trash")}
+        </button>
+      </div>
+    </>
+  );
+}
+
 export function TreePanel() {
   const { t } = useTranslation();
   const tree = useAppStore((s) => s.tree);
@@ -250,40 +289,7 @@ export function TreePanel() {
           </div>
         )}
       </div>
-      {menu && (
-        <>
-          <div
-            style={{ position: "fixed", inset: 0, zIndex: 59 }}
-            onClick={() => setMenu(null)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              setMenu(null);
-            }}
-          />
-          <div className="context-menu" style={{ left: menu.x, top: menu.y }} role="menu">
-            <button
-              type="button"
-              disabled={STATIC_MODE}
-              title={STATIC_MODE ? t("fs.staticUnavailable") : undefined}
-              onClick={() => void runMenuAction("open")}
-            >
-              {t("fs.open")}
-            </button>
-            <button type="button" onClick={() => void runMenuAction("copy")}>
-              {t("fs.copyPath")}
-            </button>
-            <button
-              type="button"
-              className="danger"
-              disabled={STATIC_MODE}
-              title={STATIC_MODE ? t("fs.staticUnavailable") : undefined}
-              onClick={() => void runMenuAction("trash")}
-            >
-              {t("fs.trash")}
-            </button>
-          </div>
-        </>
-      )}
+      {menu && <TreeContextMenu menu={menu} onClose={() => setMenu(null)} onAction={(action) => void runMenuAction(action)} />}
     </section>
   );
 }

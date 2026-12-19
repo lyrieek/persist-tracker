@@ -34,6 +34,87 @@ interface DrawGridState {
   activeCategory: FileCategory | null;
 }
 
+function drawFilledCell(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  idx: number,
+  s: DrawGridState,
+  checkpoints: ProgressCheckpoint[],
+  accent: string,
+) {
+  const meta = lookupCellMeta(checkpoints, idx, s.unitBytes);
+  const cat: FileCategory = meta ? meta.category : "other";
+  const fill = meta ? s.categoryColors[cat] : accent;
+  const dimmed = s.activeCategory !== null && s.activeCategory !== cat;
+
+  ctx.globalAlpha = dimmed ? 0.16 : 1;
+  ctx.fillStyle = fill;
+  drawRoundedRect(ctx, x, y, s.cellSize, s.cellSize, 5);
+  ctx.fill();
+
+  if (!dimmed) {
+    ctx.fillStyle = "rgba(255,255,255,0.14)";
+    drawRoundedRect(ctx, x + 1, y + 1, s.cellSize - 2, Math.max(3, s.cellSize * 0.22), 4);
+    ctx.fill();
+    if (s.activeCategory === cat) {
+      ctx.strokeStyle = "rgba(255,255,255,0.55)";
+      ctx.lineWidth = 1.25;
+      drawRoundedRect(ctx, x + 0.5, y + 0.5, s.cellSize - 1, s.cellSize - 1, 5);
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawActiveCell(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  idx: number,
+  s: DrawGridState,
+  checkpoints: ProgressCheckpoint[],
+  colors: { emptyFill: string; accent: string },
+  pulse: number,
+) {
+  const meta = lookupCellMeta(checkpoints, idx, s.unitBytes);
+  const fill = s.scanning ? colors.accent : meta ? s.categoryColors[meta.category] : colors.accent;
+
+  ctx.fillStyle = colors.emptyFill;
+  drawRoundedRect(ctx, x, y, s.cellSize, s.cellSize, 5);
+  ctx.fill();
+
+  if (s.activeFraction > 0) {
+    const fillW = Math.max(4, Math.round(s.cellSize * s.activeFraction));
+    ctx.save();
+    drawRoundedRect(ctx, x, y, s.cellSize, s.cellSize, 5);
+    ctx.clip();
+    ctx.fillStyle = fill;
+    ctx.globalAlpha = s.scanning ? 0.85 : 0.95;
+    ctx.fillRect(x, y, fillW, s.cellSize);
+    ctx.restore();
+  }
+
+  ctx.strokeStyle = s.scanning ? colors.accent : fill;
+  ctx.lineWidth = s.scanning ? 1.6 : 1;
+  ctx.globalAlpha = s.scanning ? pulse : 0.8;
+  drawRoundedRect(ctx, x + 0.5, y + 0.5, s.cellSize - 1, s.cellSize - 1, 5);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+function drawEmptyCell(ctx: CanvasRenderingContext2D, x: number, y: number, cellSize: number, emptyFill: string, borderCol: string) {
+  ctx.fillStyle = emptyFill;
+  ctx.globalAlpha = 0.5;
+  drawRoundedRect(ctx, x, y, cellSize, cellSize, 5);
+  ctx.fill();
+  ctx.globalAlpha = 0.7;
+  ctx.strokeStyle = borderCol;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
 function drawGridFrame(canvas: HTMLCanvasElement, scroller: HTMLDivElement, s: DrawGridState, checkpoints: ProgressCheckpoint[], time: number) {
   const dpr = window.devicePixelRatio || 1;
   const w = s.viewportSize.width;
@@ -79,63 +160,11 @@ function drawGridFrame(canvas: HTMLCanvasElement, scroller: HTMLDivElement, s: D
       const x = gridLeft + c * (s.cellSize + GAP);
 
       if (idx < s.fullCells) {
-        const meta = lookupCellMeta(checkpoints, idx, s.unitBytes);
-        const cat: FileCategory = meta ? meta.category : "other";
-        const fill = meta ? s.categoryColors[cat] : accent;
-        const dimmed = s.activeCategory !== null && s.activeCategory !== cat;
-
-        ctx.globalAlpha = dimmed ? 0.16 : 1;
-        ctx.fillStyle = fill;
-        drawRoundedRect(ctx, x, y, s.cellSize, s.cellSize, 5);
-        ctx.fill();
-
-        if (!dimmed) {
-          ctx.fillStyle = "rgba(255,255,255,0.14)";
-          drawRoundedRect(ctx, x + 1, y + 1, s.cellSize - 2, Math.max(3, s.cellSize * 0.22), 4);
-          ctx.fill();
-          if (s.activeCategory === cat) {
-            ctx.strokeStyle = "rgba(255,255,255,0.55)";
-            ctx.lineWidth = 1.25;
-            drawRoundedRect(ctx, x + 0.5, y + 0.5, s.cellSize - 1, s.cellSize - 1, 5);
-            ctx.stroke();
-          }
-        }
-        ctx.globalAlpha = 1;
+        drawFilledCell(ctx, x, y, idx, s, checkpoints, accent);
       } else if (idx === s.fullCells && (s.scanning || s.activeFraction > 0)) {
-        const meta = lookupCellMeta(checkpoints, idx, s.unitBytes);
-        const fill = s.scanning ? accent : meta ? s.categoryColors[meta.category] : accent;
-
-        ctx.fillStyle = emptyFill;
-        drawRoundedRect(ctx, x, y, s.cellSize, s.cellSize, 5);
-        ctx.fill();
-
-        if (s.activeFraction > 0) {
-          const fillW = Math.max(4, Math.round(s.cellSize * s.activeFraction));
-          ctx.save();
-          drawRoundedRect(ctx, x, y, s.cellSize, s.cellSize, 5);
-          ctx.clip();
-          ctx.fillStyle = fill;
-          ctx.globalAlpha = s.scanning ? 0.85 : 0.95;
-          ctx.fillRect(x, y, fillW, s.cellSize);
-          ctx.restore();
-        }
-
-        ctx.strokeStyle = s.scanning ? accent : fill;
-        ctx.lineWidth = s.scanning ? 1.6 : 1;
-        ctx.globalAlpha = s.scanning ? pulse : 0.8;
-        drawRoundedRect(ctx, x + 0.5, y + 0.5, s.cellSize - 1, s.cellSize - 1, 5);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
+        drawActiveCell(ctx, x, y, idx, s, checkpoints, { emptyFill, accent }, pulse);
       } else if (s.scanning && idx < s.totalVisibleCells) {
-        ctx.fillStyle = emptyFill;
-        ctx.globalAlpha = 0.5;
-        drawRoundedRect(ctx, x, y, s.cellSize, s.cellSize, 5);
-        ctx.fill();
-        ctx.globalAlpha = 0.7;
-        ctx.strokeStyle = borderCol;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.globalAlpha = 1;
+        drawEmptyCell(ctx, x, y, s.cellSize, emptyFill, borderCol);
       }
     }
   }
@@ -156,6 +185,113 @@ export interface ScanProgressGridProps {
   unitBytes: GridUnitScale;
   skin: SkinDef;
   checkpointsRef: React.RefObject<ProgressCheckpoint[]>;
+}
+
+interface HitTestParams {
+  cellSize: number;
+  rowStep: number;
+  totalRows: number;
+  fullCells: number;
+  scanning: boolean;
+  activeFraction: number;
+  unitBytes: GridUnitScale;
+  checkpoints: ProgressCheckpoint[];
+}
+
+function hitTestGridCell(clientX: number, clientY: number, rect: DOMRect, scrollTop: number, p: HitTestParams): HoveredCell | null {
+  const mx = clientX - rect.left;
+  const my = clientY - rect.top + scrollTop;
+  const gridLeft = RULER_W + PAD_X;
+  const col = Math.floor((mx - gridLeft) / (p.cellSize + GAP));
+  const row = Math.floor((my - PAD_Y) / p.rowStep);
+  if (col < 0 || col >= COLS || row < 0 || row >= p.totalRows) return null;
+  const cellX = gridLeft + col * (p.cellSize + GAP);
+  const cellY = PAD_Y + row * p.rowStep;
+  if (mx > cellX + p.cellSize || my > cellY + p.cellSize) return null;
+  const index = row * COLS + col;
+  if (index > p.fullCells || (index === p.fullCells && !p.scanning && p.activeFraction === 0)) return null;
+  return {
+    index,
+    x: clientX - rect.left,
+    y: clientY - rect.top,
+    isFilled: index < p.fullCells,
+    isActive: index === p.fullCells,
+    fraction: index < p.fullCells ? 1 : p.activeFraction,
+    meta: lookupCellMeta(p.checkpoints, index, p.unitBytes),
+  };
+}
+
+interface ScanGridLegendProps {
+  countsByCategory: Record<FileCategory, number>;
+  categoryColors: Record<FileCategory, string>;
+  selectedCategory: FileCategory | null;
+  activeCategory: FileCategory | null;
+  onHover: (cat: FileCategory | null) => void;
+  onToggle: (cat: FileCategory) => void;
+}
+
+function ScanGridLegend({ countsByCategory, categoryColors, selectedCategory, activeCategory, onHover, onToggle }: ScanGridLegendProps) {
+  const { t } = useTranslation();
+  const items = [
+    ["media", t("scanProgress.catMedia")],
+    ["code", t("scanProgress.catCode")],
+    ["archive", t("scanProgress.catArchive")],
+    ["docs", t("scanProgress.catDocs")],
+    ["binary", t("scanProgress.catBinary")],
+    ["other", t("scanProgress.catOther")],
+  ] as const;
+
+  return (
+    <div className="scan-grid-legend" role="group" aria-label={t("scanProgress.legendLabel")}>
+      {items.map(([cat, label]) => {
+        const count = countsByCategory[cat];
+        const isSelected = selectedCategory === cat;
+        const isDimmed = activeCategory !== null && activeCategory !== cat;
+        return (
+          <button
+            key={cat}
+            type="button"
+            className={`scan-legend-item ${isSelected ? "active" : ""} ${isDimmed ? "dimmed" : ""}`}
+            aria-pressed={isSelected}
+            onMouseEnter={() => onHover(cat)}
+            onMouseLeave={() => onHover(null)}
+            onClick={() => onToggle(cat)}
+            title={t("scanProgress.legendFilterHint")}
+          >
+            <i className="scan-legend-dot" style={{ background: categoryColors[cat] }} />
+            <span>{label}</span>
+            {count > 0 && <span className="scan-legend-count">{count}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ScanGridTooltip({ hovered, unitBytes, viewportWidth }: { hovered: HoveredCell; unitBytes: GridUnitScale; viewportWidth: number }) {
+  const { t } = useTranslation();
+  return (
+    <div
+      className="scan-grid-tooltip"
+      style={{
+        left: Math.min(viewportWidth - 230, Math.max(12, hovered.x + 14)),
+        top: Math.max(10, hovered.y - 12),
+      }}
+    >
+      <div className="scan-tooltip-title">
+        #{hovered.index + 1} · {formatBytes(hovered.index * unitBytes)} – {formatBytes((hovered.index + 1) * unitBytes)}
+      </div>
+      {hovered.isActive && <div className="scan-tooltip-row">{t("scanProgress.fillingPct", { pct: Math.round(hovered.fraction * 100) })}</div>}
+      {hovered.meta && (
+        <>
+          <div className="scan-tooltip-row">
+            {t("scanProgress.dominantExt")}: <strong>{hovered.meta.ext || "(none)"}</strong>
+          </div>
+          <div className="scan-tooltip-path">{hovered.meta.path}</div>
+        </>
+      )}
+    </div>
+  );
 }
 
 /** Interactive category legend and virtualized 20-column canvas block grid. */
@@ -305,73 +441,30 @@ export function ScanProgressGrid({
     const canvas = canvasRef.current;
     const scroller = scrollRef.current;
     if (!canvas || !scroller) return;
-    const rect = canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top + scroller.scrollTop;
-    const gridLeft = RULER_W + PAD_X;
-    const col = Math.floor((mx - gridLeft) / (cellSize + GAP));
-    const row = Math.floor((my - PAD_Y) / rowStep);
-
-    if (col < 0 || col >= COLS || row < 0 || row >= totalRows) {
-      setHovered(null);
-      return;
-    }
-    const cellX = gridLeft + col * (cellSize + GAP);
-    const cellY = PAD_Y + row * rowStep;
-    if (mx > cellX + cellSize || my > cellY + cellSize) {
-      setHovered(null);
-      return;
-    }
-    const index = row * COLS + col;
-    if (index > fullCells || (index === fullCells && !scanning && activeFraction === 0)) {
-      setHovered(null);
-      return;
-    }
-    setHovered({
-      index,
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-      isFilled: index < fullCells,
-      isActive: index === fullCells,
-      fraction: index < fullCells ? 1 : activeFraction,
-      meta: lookupCellMeta(checkpointsRef.current, index, unitBytes),
-    });
+    setHovered(
+      hitTestGridCell(e.clientX, e.clientY, canvas.getBoundingClientRect(), scroller.scrollTop, {
+        cellSize,
+        rowStep,
+        totalRows,
+        fullCells,
+        scanning,
+        activeFraction,
+        unitBytes,
+        checkpoints: checkpointsRef.current,
+      }),
+    );
   };
 
   return (
     <>
-      <div className="scan-grid-legend" role="group" aria-label={t("scanProgress.legendLabel")}>
-        {(
-          [
-            ["media", t("scanProgress.catMedia")],
-            ["code", t("scanProgress.catCode")],
-            ["archive", t("scanProgress.catArchive")],
-            ["docs", t("scanProgress.catDocs")],
-            ["binary", t("scanProgress.catBinary")],
-            ["other", t("scanProgress.catOther")],
-          ] as const
-        ).map(([cat, label]) => {
-          const count = countsByCategory[cat];
-          const isSelected = selectedCategory === cat;
-          const isDimmed = activeCategory !== null && activeCategory !== cat;
-          return (
-            <button
-              key={cat}
-              type="button"
-              className={`scan-legend-item ${isSelected ? "active" : ""} ${isDimmed ? "dimmed" : ""}`}
-              aria-pressed={isSelected}
-              onMouseEnter={() => setHoverCategory(cat)}
-              onMouseLeave={() => setHoverCategory(null)}
-              onClick={() => setSelectedCategory((cur) => (cur === cat ? null : cat))}
-              title={t("scanProgress.legendFilterHint")}
-            >
-              <i className="scan-legend-dot" style={{ background: categoryColors[cat] }} />
-              <span>{label}</span>
-              {count > 0 && <span className="scan-legend-count">{count}</span>}
-            </button>
-          );
-        })}
-      </div>
+      <ScanGridLegend
+        countsByCategory={countsByCategory}
+        categoryColors={categoryColors}
+        selectedCategory={selectedCategory}
+        activeCategory={activeCategory}
+        onHover={setHoverCategory}
+        onToggle={(cat) => setSelectedCategory((cur) => (cur === cat ? null : cat))}
+      />
 
       <div className="scan-grid-wrap">
         <div
@@ -410,28 +503,7 @@ export function ScanProgressGrid({
           </button>
         )}
 
-        {hovered && (
-          <div
-            className="scan-grid-tooltip"
-            style={{
-              left: Math.min(viewportSize.width - 230, Math.max(12, hovered.x + 14)),
-              top: Math.max(10, hovered.y - 12),
-            }}
-          >
-            <div className="scan-tooltip-title">
-              #{hovered.index + 1} · {formatBytes(hovered.index * unitBytes)} – {formatBytes((hovered.index + 1) * unitBytes)}
-            </div>
-            {hovered.isActive && <div className="scan-tooltip-row">{t("scanProgress.fillingPct", { pct: Math.round(hovered.fraction * 100) })}</div>}
-            {hovered.meta && (
-              <>
-                <div className="scan-tooltip-row">
-                  {t("scanProgress.dominantExt")}: <strong>{hovered.meta.ext || "(none)"}</strong>
-                </div>
-                <div className="scan-tooltip-path">{hovered.meta.path}</div>
-              </>
-            )}
-          </div>
-        )}
+        {hovered && <ScanGridTooltip hovered={hovered} unitBytes={unitBytes} viewportWidth={viewportSize.width} />}
       </div>
     </>
   );

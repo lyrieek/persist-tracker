@@ -1,3 +1,4 @@
+import type { Stats } from "node:fs";
 import { readdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { FsEntry } from "../src/domain/types";
@@ -155,6 +156,98 @@ export async function scanDirectory(
     return false;
   };
 
+  const handleDirectoryEntry = async (
+    name: string,
+    full: string,
+    posix: string,
+    parent: string,
+    nextDepth: number,
+    isSymlink: boolean,
+    preStat?: Stats,
+  ) => {
+    if (shouldSkipName(name) || isExcludedPath(posix, normalizedSkipPaths)) {
+      skipped += 1;
+      return;
+    }
+    if (isSymlink) {
+      const rp = await realpath(full).catch(() => null);
+      const rpKey = rp ? normalizePath(rp).toLowerCase() : null;
+      if (!rpKey || visitedRealDirs.has(rpKey)) {
+        skipped += 1;
+        return;
+      }
+      visitedRealDirs.add(rpKey);
+    }
+    if (!maxDepth || nextDepth < maxDepth) {
+      queue.push({ dir: full, depth: nextDepth });
+    }
+    const st = preStat ?? (await stat(full).catch(() => null));
+    entries.push({
+      path: posix,
+      parent,
+      name,
+      isDir: true,
+      size: 0,
+      ext: "",
+      mtime: st?.mtimeMs ?? 0,
+      depth: nextDepth,
+    });
+    found += 1;
+    dirs += 1;
+  };
+
+  const handleFileEntry = async (name: string, full: string, posix: string, parent: string, nextDepth: number, preStat?: Stats) => {
+    if (skipHidden && name.startsWith(".")) {
+      skipped += 1;
+      return;
+    }
+    const st = preStat ?? (await stat(full).catch(() => null));
+    if (!st) return;
+    if (minFileSize > 0 && st.size < minFileSize) {
+      skipped += 1;
+      return;
+    }
+    const ext = extOf(name);
+    entries.push({
+      path: posix,
+      parent,
+      name,
+      isDir: false,
+      size: st.size,
+      ext,
+      mtime: st.mtimeMs,
+      depth: nextDepth,
+    });
+    recordFile(ext, st.size);
+  };
+
+  const processDirent = async (d: { name: string; isSymbolicLink(): boolean; isDirectory(): boolean; isFile(): boolean }, item: QueueItem) => {
+    const full = join(item.dir, d.name);
+    const posix = normalizePath(full);
+    const parent = normalizePath(item.dir);
+    const nextDepth = item.depth + 1;
+
+    if (d.isSymbolicLink()) {
+      if (!followSymlinks) {
+        skipped += 1;
+        return;
+      }
+      const st = await stat(full).catch(() => null);
+      if (!st) {
+        skipped += 1;
+        return;
+      }
+      if (st.isDirectory()) await handleDirectoryEntry(d.name, full, posix, parent, nextDepth, true, st);
+      else if (st.isFile()) await handleFileEntry(d.name, full, posix, parent, nextDepth, st);
+      report(posix);
+      return;
+    }
+
+    if (d.isDirectory()) await handleDirectoryEntry(d.name, full, posix, parent, nextDepth, false);
+    else if (d.isFile()) await handleFileEntry(d.name, full, posix, parent, nextDepth);
+    report(posix);
+  };
+
   const worker = async (): Promise<void> => {
     for (;;) {
       if (signal.aborted) return;
@@ -171,121 +264,7 @@ export async function scanDirectory(
         const dirents = await readdir(item.dir, { withFileTypes: true }).catch(() => []);
         for (const d of dirents) {
           if (signal.aborted) break;
-          const full = join(item.dir, d.name);
-          const posix = normalizePath(full);
-          const parent = normalizePath(item.dir);
-
-          if (d.isSymbolicLink()) {
-            if (!followSymlinks) {
-              skipped += 1;
-              continue;
-            }
-            const st = await stat(full).catch(() => null);
-            if (!st) {
-              skipped += 1;
-              continue;
-            }
-            if (st.isDirectory()) {
-              if (shouldSkipName(d.name) || isExcludedPath(posix, normalizedSkipPaths)) {
-                skipped += 1;
-                continue;
-              }
-              const rp = await realpath(full).catch(() => null);
-              const rpKey = rp ? normalizePath(rp).toLowerCase() : null;
-              if (!rpKey || visitedRealDirs.has(rpKey)) {
-                skipped += 1;
-                continue;
-              }
-              visitedRealDirs.add(rpKey);
-              const nextDepth = item.depth + 1;
-              if (!maxDepth || nextDepth < maxDepth) {
-                queue.push({ dir: full, depth: nextDepth });
-              }
-              entries.push({
-                path: posix,
-                parent,
-                name: d.name,
-                isDir: true,
-                size: 0,
-                ext: "",
-                mtime: st.mtimeMs,
-                depth: nextDepth,
-              });
-              found += 1;
-              dirs += 1;
-            } else if (st.isFile()) {
-              if (skipHidden && d.name.startsWith(".")) {
-                skipped += 1;
-                continue;
-              }
-              if (minFileSize > 0 && st.size < minFileSize) {
-                skipped += 1;
-                continue;
-              }
-              const ext = extOf(d.name);
-              entries.push({
-                path: posix,
-                parent,
-                name: d.name,
-                isDir: false,
-                size: st.size,
-                ext,
-                mtime: st.mtimeMs,
-                depth: item.depth + 1,
-              });
-              recordFile(ext, st.size);
-            }
-            report(posix);
-            continue;
-          }
-
-          if (d.isDirectory()) {
-            if (shouldSkipName(d.name) || isExcludedPath(posix, normalizedSkipPaths)) {
-              skipped += 1;
-              continue;
-            }
-            const nextDepth = item.depth + 1;
-            if (!maxDepth || nextDepth < maxDepth) {
-              queue.push({ dir: full, depth: nextDepth });
-            }
-            const st = await stat(full).catch(() => null);
-            entries.push({
-              path: posix,
-              parent,
-              name: d.name,
-              isDir: true,
-              size: 0,
-              ext: "",
-              mtime: st?.mtimeMs ?? 0,
-              depth: nextDepth,
-            });
-            found += 1;
-            dirs += 1;
-          } else if (d.isFile()) {
-            if (skipHidden && d.name.startsWith(".")) {
-              skipped += 1;
-              continue;
-            }
-            const st = await stat(full).catch(() => null);
-            if (!st) continue;
-            if (minFileSize > 0 && st.size < minFileSize) {
-              skipped += 1;
-              continue;
-            }
-            const ext = extOf(d.name);
-            entries.push({
-              path: posix,
-              parent,
-              name: d.name,
-              isDir: false,
-              size: st.size,
-              ext,
-              mtime: st.mtimeMs,
-              depth: item.depth + 1,
-            });
-            recordFile(ext, st.size);
-          }
-          report(posix);
+          await processDirent(d, item);
         }
       } finally {
         active -= 1;

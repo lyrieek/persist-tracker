@@ -296,218 +296,315 @@ export function ScanDiskModal({ open, initialPath, recentScans, onClose, onStart
               </div>
             )}
 
-            <div className="target-path-box">
-              <label className="target-path-label" htmlFor="scan-target-input">
-                {t("scanDisk.targetPath")}
-              </label>
-              <div className="target-path-row">
-                <input
-                  id="scan-target-input"
-                  className="input grow"
-                  value={targetPath}
-                  onChange={(e) => setTargetPath(e.target.value)}
-                  placeholder={t("toolbar.scanPath")}
-                />
-                {cwd && (
-                  <button type="button" className="btn sm" onClick={() => setTargetPath(cwd)} title={cwd}>
-                    {t("scanDisk.cwd")}
-                  </button>
-                )}
-                {home && (
-                  <button type="button" className="btn sm" onClick={() => setTargetPath(home)} title={home}>
-                    {t("scanDisk.home")}
-                  </button>
-                )}
-              </div>
-              {recentScans.length > 0 && (
-                <div className="recent-chips">
-                  <span className="hint">{t("scan.recentScans")}:</span>
-                  {recentScans.slice(0, 5).map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      className={`chip-btn ${normalizeTargetCompare(p) === normalizedTarget ? "active" : ""}`}
-                      onClick={() => setTargetPath(p)}
-                      title={p}
-                    >
-                      {p}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <TargetPathBox
+              targetPath={targetPath}
+              setTargetPath={setTargetPath}
+              cwd={cwd}
+              home={home}
+              recentScans={recentScans}
+              normalizedTarget={normalizedTarget}
+            />
           </section>
 
-          {/* Section 2: Detailed Scan Options */}
-          <section className="modal-section">
-            <div className="section-head">
-              <h3>{t("scanDisk.optionsTitle")}</h3>
-            </div>
-            <div className="options-grid">
-              <label className="option-field">
-                <span>{t("scanDisk.maxDepth")}</span>
-                <select className="input" value={scanPrefs.maxDepth} onChange={(e) => setScanPrefs({ maxDepth: Number(e.target.value) })}>
-                  {DEPTH_OPTIONS.map((d) => (
-                    <option key={d} value={d}>
-                      {d === 0 ? t("scanDisk.unlimited") : t("scanDisk.depthLevels", { count: d })}
-                    </option>
-                  ))}
-                </select>
-              </label>
+          <ScanOptionsSection scanPrefs={scanPrefs} setScanPrefs={setScanPrefs} autoRescanSec={autoRescanSec} setAutoRescanSec={setAutoRescanSec} />
 
-              <label className="option-field">
-                <span>{t("scanDisk.minFileSize")}</span>
-                <select className="input" value={scanPrefs.minFileSize} onChange={(e) => setScanPrefs({ minFileSize: Number(e.target.value) })}>
-                  {MIN_SIZE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.labelKey ? t(opt.labelKey) : opt.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="option-field">
-                <span>{t("scanDisk.concurrency")}</span>
-                <select className="input" value={scanPrefs.concurrency} onChange={(e) => setScanPrefs({ concurrency: Number(e.target.value) })}>
-                  {CONCURRENCY_OPTIONS.map((c) => (
-                    <option key={c} value={c}>
-                      {c} {t(`scanDisk.concurrencyHint.${c}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="option-field">
-                <span>{t("toolbar.autoRescan")}</span>
-                <select className="input" value={autoRescanSec} onChange={(e) => setAutoRescanSec(Number(e.target.value))}>
-                  <option value={0}>{t("common.off")}</option>
-                  <option value={30}>30{t("common.seconds")}</option>
-                  <option value={60}>60{t("common.seconds")}</option>
-                  <option value={300}>300{t("common.seconds")}</option>
-                </select>
-              </label>
-            </div>
-
-            <div className="option-toggles">
-              <label className="toggle-card">
-                <input type="checkbox" checked={scanPrefs.skipHidden} onChange={(e) => setScanPrefs({ skipHidden: e.target.checked })} />
-                <div>
-                  <div className="toggle-title">{t("scanDisk.skipHidden")}</div>
-                  <div className="toggle-desc">{t("scanDisk.skipHiddenDesc")}</div>
-                </div>
-              </label>
-
-              <label className="toggle-card">
-                <input type="checkbox" checked={scanPrefs.followSymlinks} onChange={(e) => setScanPrefs({ followSymlinks: e.target.checked })} />
-                <div>
-                  <div className="toggle-title">{t("scanDisk.followSymlinks")}</div>
-                  <div className="toggle-desc">{t("scanDisk.followSymlinksDesc")}</div>
-                </div>
-              </label>
-            </div>
-          </section>
-
-          {/* Section 3: Exclude Directory List */}
-          <section className="modal-section">
-            <div className="section-head">
-              <h3>{t("scanDisk.excludeTitle")}</h3>
-              {excludeDirs.length > 0 && (
-                <button type="button" className="btn sm" onClick={() => setExcludeDirs([])}>
-                  {t("scanDisk.clearAll")}
-                </button>
-              )}
-            </div>
-            <p className="hint section-desc">{t("scanDisk.excludeDesc")}</p>
-
-            <div className="preset-row">
-              <span className="hint">{t("scanDisk.presets")}:</span>
-              {EXCLUDE_PRESETS.map((preset) => {
-                const active = isPresetActive(preset);
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`chip-btn ${active ? "active" : ""}`}
-                    onClick={() => togglePreset(preset)}
-                    title={preset.names.join(", ")}
-                  >
-                    {active ? "✓ " : "+ "}
-                    {t(preset.labelKey)}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="exclude-add-row">
-              <input
-                className="input grow"
-                value={newExclude}
-                onChange={(e) => setNewExclude(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleAddExclude();
-                  }
-                }}
-                placeholder={t("scanDisk.excludePlaceholder")}
-              />
-              <button type="button" className="btn" onClick={handleAddExclude} disabled={!newExclude.trim()}>
-                {t("scanDisk.addExclude")}
-              </button>
-            </div>
-
-            {excludeDirs.length === 0 ? (
-              <div className="exclude-empty hint">{t("scanDisk.excludeEmpty")}</div>
-            ) : (
-              <div className="exclude-list">
-                {excludeDirs.map((dir) => {
-                  const isPath = isPathExclusion(dir);
-                  return (
-                    <span key={dir} className="exclude-item">
-                      <span className={`exclude-kind ${isPath ? "path" : "name"}`}>{isPath ? t("scanDisk.kindPath") : t("scanDisk.kindName")}</span>
-                      <span className="exclude-val" title={dir}>
-                        {dir}
-                      </span>
-                      <button type="button" className="exclude-rm" onClick={() => removeExcludeDir(dir)} aria-label={`${t("common.delete")} ${dir}`}>
-                        ×
-                      </button>
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+          <ExcludeDirsSection
+            excludeDirs={excludeDirs}
+            newExclude={newExclude}
+            setNewExclude={setNewExclude}
+            setExcludeDirs={setExcludeDirs}
+            removeExcludeDir={removeExcludeDir}
+            isPresetActive={isPresetActive}
+            togglePreset={togglePreset}
+            onAddExclude={handleAddExclude}
+          />
         </div>
 
-        <div className="modal-footer">
-          <div className="modal-footer-summary hint">
-            {t("scanDisk.footerSummary", {
-              path: targetPath || ".",
-              excludes: excludeDirs.length,
-            })}
-          </div>
-          <div className="modal-footer-actions">
-            <button type="button" className="btn" onClick={onClose}>
-              {t("toolbar.cancel")}
-            </button>
-            <button
-              type="button"
-              className="btn primary"
-              disabled={!targetPath.trim()}
-              onClick={() => {
-                const nextPath = targetPath.trim();
-                if (!nextPath) return;
-                const norm = nextPath.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
-                const matchedDisk = disks.find((d) => d.path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase() === norm);
-                onClose();
-                onStartScan(nextPath, matchedDisk && matchedDisk.usedBytes > 0 ? matchedDisk.usedBytes : undefined);
-              }}
-            >
-              {t("scanDisk.startScan")}
-            </button>
-          </div>
-        </div>
+        <ScanDiskFooter targetPath={targetPath} excludeCount={excludeDirs.length} disks={disks} onClose={onClose} onStartScan={onStartScan} />
       </div>
     </div>
+  );
+}
+
+function ScanDiskFooter({
+  targetPath,
+  excludeCount,
+  disks,
+  onClose,
+  onStartScan,
+}: {
+  targetPath: string;
+  excludeCount: number;
+  disks: DiskInfo[];
+  onClose: () => void;
+  onStartScan: (path: string, expectedBytes?: number) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="modal-footer">
+      <div className="modal-footer-summary hint">
+        {t("scanDisk.footerSummary", {
+          path: targetPath || ".",
+          excludes: excludeCount,
+        })}
+      </div>
+      <div className="modal-footer-actions">
+        <button type="button" className="btn" onClick={onClose}>
+          {t("toolbar.cancel")}
+        </button>
+        <button
+          type="button"
+          className="btn primary"
+          disabled={!targetPath.trim()}
+          onClick={() => {
+            const nextPath = targetPath.trim();
+            if (!nextPath) return;
+            const norm = nextPath.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+            const matchedDisk = disks.find((d) => d.path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase() === norm);
+            onClose();
+            onStartScan(nextPath, matchedDisk && matchedDisk.usedBytes > 0 ? matchedDisk.usedBytes : undefined);
+          }}
+        >
+          {t("scanDisk.startScan")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TargetPathBox({
+  targetPath,
+  setTargetPath,
+  cwd,
+  home,
+  recentScans,
+  normalizedTarget,
+}: {
+  targetPath: string;
+  setTargetPath: (p: string) => void;
+  cwd: string;
+  home: string;
+  recentScans: string[];
+  normalizedTarget: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="target-path-box">
+      <label className="target-path-label" htmlFor="scan-target-input">
+        {t("scanDisk.targetPath")}
+      </label>
+      <div className="target-path-row">
+        <input
+          id="scan-target-input"
+          className="input grow"
+          value={targetPath}
+          onChange={(e) => setTargetPath(e.target.value)}
+          placeholder={t("toolbar.scanPath")}
+        />
+        {cwd && (
+          <button type="button" className="btn sm" onClick={() => setTargetPath(cwd)} title={cwd}>
+            {t("scanDisk.cwd")}
+          </button>
+        )}
+        {home && (
+          <button type="button" className="btn sm" onClick={() => setTargetPath(home)} title={home}>
+            {t("scanDisk.home")}
+          </button>
+        )}
+      </div>
+      {recentScans.length > 0 && (
+        <div className="recent-chips">
+          <span className="hint">{t("scan.recentScans")}:</span>
+          {recentScans.slice(0, 5).map((p) => (
+            <button
+              key={p}
+              type="button"
+              className={`chip-btn ${normalizeTargetCompare(p) === normalizedTarget ? "active" : ""}`}
+              onClick={() => setTargetPath(p)}
+              title={p}
+            >
+              {p}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface ScanOptionsSectionProps {
+  scanPrefs: { maxDepth: number; minFileSize: number; concurrency: number; skipHidden: boolean; followSymlinks: boolean };
+  setScanPrefs: (
+    patch: Partial<{ maxDepth: number; minFileSize: number; concurrency: number; skipHidden: boolean; followSymlinks: boolean }>,
+  ) => void;
+  autoRescanSec: number;
+  setAutoRescanSec: (sec: number) => void;
+}
+
+function ScanOptionsSection({ scanPrefs, setScanPrefs, autoRescanSec, setAutoRescanSec }: ScanOptionsSectionProps) {
+  const { t } = useTranslation();
+  return (
+    <section className="modal-section">
+      <div className="section-head">
+        <h3>{t("scanDisk.optionsTitle")}</h3>
+      </div>
+      <div className="options-grid">
+        <label className="option-field">
+          <span>{t("scanDisk.maxDepth")}</span>
+          <select className="input" value={scanPrefs.maxDepth} onChange={(e) => setScanPrefs({ maxDepth: Number(e.target.value) })}>
+            {DEPTH_OPTIONS.map((d) => (
+              <option key={d} value={d}>
+                {d === 0 ? t("scanDisk.unlimited") : t("scanDisk.depthLevels", { count: d })}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="option-field">
+          <span>{t("scanDisk.minFileSize")}</span>
+          <select className="input" value={scanPrefs.minFileSize} onChange={(e) => setScanPrefs({ minFileSize: Number(e.target.value) })}>
+            {MIN_SIZE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.labelKey ? t(opt.labelKey) : opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="option-field">
+          <span>{t("scanDisk.concurrency")}</span>
+          <select className="input" value={scanPrefs.concurrency} onChange={(e) => setScanPrefs({ concurrency: Number(e.target.value) })}>
+            {CONCURRENCY_OPTIONS.map((c) => (
+              <option key={c} value={c}>
+                {c} {t(`scanDisk.concurrencyHint.${c}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="option-field">
+          <span>{t("toolbar.autoRescan")}</span>
+          <select className="input" value={autoRescanSec} onChange={(e) => setAutoRescanSec(Number(e.target.value))}>
+            <option value={0}>{t("common.off")}</option>
+            <option value={30}>30{t("common.seconds")}</option>
+            <option value={60}>60{t("common.seconds")}</option>
+            <option value={300}>300{t("common.seconds")}</option>
+          </select>
+        </label>
+      </div>
+
+      <div className="option-toggles">
+        <label className="toggle-card">
+          <input type="checkbox" checked={scanPrefs.skipHidden} onChange={(e) => setScanPrefs({ skipHidden: e.target.checked })} />
+          <div>
+            <div className="toggle-title">{t("scanDisk.skipHidden")}</div>
+            <div className="toggle-desc">{t("scanDisk.skipHiddenDesc")}</div>
+          </div>
+        </label>
+
+        <label className="toggle-card">
+          <input type="checkbox" checked={scanPrefs.followSymlinks} onChange={(e) => setScanPrefs({ followSymlinks: e.target.checked })} />
+          <div>
+            <div className="toggle-title">{t("scanDisk.followSymlinks")}</div>
+            <div className="toggle-desc">{t("scanDisk.followSymlinksDesc")}</div>
+          </div>
+        </label>
+      </div>
+    </section>
+  );
+}
+
+interface ExcludeDirsSectionProps {
+  excludeDirs: string[];
+  newExclude: string;
+  setNewExclude: (val: string) => void;
+  setExcludeDirs: (dirs: string[]) => void;
+  removeExcludeDir: (dir: string) => void;
+  isPresetActive: (preset: (typeof EXCLUDE_PRESETS)[number]) => boolean;
+  togglePreset: (preset: (typeof EXCLUDE_PRESETS)[number]) => void;
+  onAddExclude: () => void;
+}
+
+function ExcludeDirsSection({
+  excludeDirs,
+  newExclude,
+  setNewExclude,
+  setExcludeDirs,
+  removeExcludeDir,
+  isPresetActive,
+  togglePreset,
+  onAddExclude,
+}: ExcludeDirsSectionProps) {
+  const { t } = useTranslation();
+  return (
+    <section className="modal-section">
+      <div className="section-head">
+        <h3>{t("scanDisk.excludeTitle")}</h3>
+        {excludeDirs.length > 0 && (
+          <button type="button" className="btn sm" onClick={() => setExcludeDirs([])}>
+            {t("scanDisk.clearAll")}
+          </button>
+        )}
+      </div>
+      <p className="hint section-desc">{t("scanDisk.excludeDesc")}</p>
+
+      <div className="preset-row">
+        <span className="hint">{t("scanDisk.presets")}:</span>
+        {EXCLUDE_PRESETS.map((preset) => {
+          const active = isPresetActive(preset);
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              className={`chip-btn ${active ? "active" : ""}`}
+              onClick={() => togglePreset(preset)}
+              title={preset.names.join(", ")}
+            >
+              {active ? "✓ " : "+ "}
+              {t(preset.labelKey)}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="exclude-add-row">
+        <input
+          className="input grow"
+          value={newExclude}
+          onChange={(e) => setNewExclude(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              onAddExclude();
+            }
+          }}
+          placeholder={t("scanDisk.excludePlaceholder")}
+        />
+        <button type="button" className="btn" onClick={onAddExclude} disabled={!newExclude.trim()}>
+          {t("scanDisk.addExclude")}
+        </button>
+      </div>
+
+      {excludeDirs.length === 0 ? (
+        <div className="exclude-empty hint">{t("scanDisk.excludeEmpty")}</div>
+      ) : (
+        <div className="exclude-list">
+          {excludeDirs.map((dir) => {
+            const isPath = isPathExclusion(dir);
+            return (
+              <span key={dir} className="exclude-item">
+                <span className={`exclude-kind ${isPath ? "path" : "name"}`}>{isPath ? t("scanDisk.kindPath") : t("scanDisk.kindName")}</span>
+                <span className="exclude-val" title={dir}>
+                  {dir}
+                </span>
+                <button type="button" className="exclude-rm" onClick={() => removeExcludeDir(dir)} aria-label={`${t("common.delete")} ${dir}`}>
+                  ×
+                </button>
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }
